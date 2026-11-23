@@ -74,6 +74,8 @@ async def list_presets() -> dict[str, Any]:
         "dir": presets.presets_dir().as_posix(),
         "items": presets.listing(),
         "how_to": presets.HOW_TO,
+        #: 「每种用途用哪一份图」那张表：界面上设默认预设的**唯一**入口照它画。
+        "purposes": presets.purposes(),
     }
 
 

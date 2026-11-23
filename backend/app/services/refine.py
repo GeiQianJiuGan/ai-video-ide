@@ -23,7 +23,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.core.config import settings
 from app.core.errors import AppError, ErrorCode
 from app.core.ids import new_id
 from app.generation.providers import presets
@@ -81,7 +80,7 @@ def preset_of(kind: str, override: str | None = None) -> str:
     一份都没有时不在这里报错——`plan()` 会把它列成 `skipped` 并给出四要素错误，
     真入队时适配器也会再挡一次（`comfy_preset.submit` 的 `AIVS_SOURCE_VIDEO` 分支）。
     """
-    return str(override or settings.refine_preset or presets.app_default("r2v") or "")
+    return str(override or presets.purpose_preset("refine") or "")
 
 
 def preset_ready(name: str) -> tuple[bool, str]:

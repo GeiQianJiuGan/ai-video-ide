@@ -31,14 +31,15 @@ import EmptyState from '@/shared/ui/EmptyState.vue'
 import ErrorPanel from '@/shared/ui/ErrorPanel.vue'
 import DirPicker from '@/shared/ui/DirPicker.vue'
 import ImportProjectDialog from '@/features/packages/ImportProjectDialog.vue'
-import type { DurationUnit } from '@/shared/api/projects'
+import DemoProjectDialog from '@/features/onboarding/DemoProjectDialog.vue'
+import type { DurationUnit, Project } from '@/shared/api/projects'
 import { useProjectStore } from '@/stores/project'
-import { useOnboardingStore } from '@/stores/onboarding'
+import { useSessionStore } from '@/stores/session'
 import { useSystemStore } from '@/stores/system'
 
 const sys = useSystemStore()
 const proj = useProjectStore()
-const wiz = useOnboardingStore()
+const session = useSessionStore()
 const router = useRouter()
 const connected = computed(() => sys.health !== null)
 
@@ -58,6 +59,13 @@ const opening = ref(false)
  * 导入相反：它的产物是一个**还不存在的工程**，只能在这一页做。
  */
 const importing = ref(false)
+
+/**
+ * 演示项目：一份现成的小片子。弹窗自己先出账单（落在哪、会建什么），点了才动手
+ * （`features/onboarding/DemoProjectDialog.vue`）。新手引导的「先进一个项目」那一步
+ * 圈的就是这一页顶上这排按钮。
+ */
+const demoing = ref(false)
 
 const form = ref({
   dir: '',
@@ -97,7 +105,7 @@ const canCreate = computed(
  * 错误显示在哪：弹窗开着就显示在弹窗里（就地改路径重试），否则显示在页面上
  * （最近列表里点「打开」失败走这条）。同一条错误只画一次。
  */
-const inDialog = computed(() => creating.value || opening.value)
+const inDialog = computed(() => creating.value || opening.value || demoing.value)
 const pageError = computed(() => (inDialog.value ? null : proj.lastError))
 
 async function enter(pid: string): Promise<void> {
@@ -115,6 +123,20 @@ async function create(): Promise<void> {
     await enter(project.id)
   } catch {
     // 错误已由 store 记入 lastError，弹窗内的错误面板负责展示；弹窗保持打开好改路径
+  }
+}
+
+/**
+ * 从列表里进一个项目。能碰主机路径的（本机 / 线上管理员）照旧按目录打开；不能的按 id 进——
+ * 线上部署里项目是按 id 授权的，访问者手里根本没有目录。
+ */
+async function openItem(item: { id: string; dir: string }): Promise<void> {
+  if (session.can.host_paths && item.dir) return open(item.dir)
+  try {
+    const project = await proj.openById(item.id)
+    await enter(project.id)
+  } catch {
+    // 错误已由 store 记入 lastError，页面上的错误面板负责展示
   }
 }
 
@@ -141,6 +163,11 @@ function startOpen(): void {
   opening.value = true
 }
 
+/** 演示项目建好（或打开）了：store 已经持有它，直接进概览页。 */
+async function demoed(project: Project): Promise<void> {
+  await enter(project.id)
+}
+
 /**
  * 包已经还原好了，后端那边这个工程也已经打开。这里再走一次 `open(dir)`：
  * 前端的 store 需要持有那份 Project（`current` + 最近列表），而 open 是幂等的。
@@ -160,24 +187,49 @@ onMounted(() => void proj.refreshRecent())
 
 <template>
   <div class="min-h-0 flex-1 overflow-auto p-2">
-    <section class="border-line-1 bg-base-1 border p-4">
+    <!-- `data-tour` 是新手引导圈按钮用的锚点（`features/tour/chapters.ts`），不参与样式与行为 -->
+    <section class="border-line-1 bg-base-1 border p-4" data-tour="project-entry">
       <div class="flex items-start gap-2">
         <div class="min-w-0 flex-1">
           <h1 class="text-fg-1 text-base font-medium">项目</h1>
+          <!-- 线上部署里项目在服务器上，访问者看不到也拷不走那个目录：换一句对他成立的话 -->
           <p class="text-fg-2 mt-1 text-xs">
-            一个项目就是磁盘上的一个目录，工程与素材都在里面，拷走即可换机继续。
+            {{
+              session.can.host_paths
+                ? '一个项目就是磁盘上的一个目录，工程与素材都在里面，拷走即可换机继续。'
+                : '这里列的是你有权访问的项目。工程与素材存在服务器上，换一台电脑登录照样接着做。'
+            }}
           </p>
         </div>
-        <AppButton variant="primary" :disabled="!connected" @click="startCreate()">
+        <AppButton
+          v-if="session.can.create_project"
+          variant="primary"
+          :disabled="!connected"
+          @click="startCreate()"
+        >
           <FolderPlus :size="12" />新建项目
         </AppButton>
-        <AppButton :disabled="!connected" @click="startOpen()">
+        <!-- 按目录打开要指后端机器上的路径：只有能碰主机路径的访问者才有这颗按钮 -->
+        <AppButton v-if="session.can.host_paths" :disabled="!connected" @click="startOpen()">
           <FolderOpen :size="12" />打开工程
+        </AppButton>
+        <!-- 演示项目要在后端机器上建目录、改应用级状态：只有管得了这台机器的人才有这颗按钮 -->
+        <AppButton
+          v-if="session.can.settings"
+          :disabled="!connected"
+          title="一份现成的小片子，照着它看每一页是怎么组织的。会先列出要建什么、放在哪，确认了才动手"
+          @click="demoing = true"
+        >
+          <GraduationCap :size="12" />演示项目
         </AppButton>
       </div>
 
       <!-- 跨机搬迁：这一页只有「导入」，导出在工程里面（标题栏 / 命令面板 / 概览页） -->
-      <div class="border-line-1 mt-3 flex items-center gap-2 border-t pt-2">
+      <!-- 导入工程包会在后端机器上落一个新工程目录（权限表里是管理员的事）：没这个权限就不摆 -->
+      <div
+        v-if="session.can.host_paths"
+        class="border-line-1 mt-3 flex items-center gap-2 border-t pt-2"
+      >
         <p class="text-fg-4 min-w-0 flex-1 text-2xs">
           换机器继续：在另一台机器上把工程导出成一个 <code class="text-fg-3">.aivspkg</code> 包，
           在这里导入。包里带工程库与素材，密钥与服务地址一律不进包。
@@ -209,7 +261,11 @@ onMounted(() => void proj.refreshRecent())
 
     <ErrorPanel v-if="pageError" class="mt-2" :error="pageError" @dismiss="proj.clearError()" />
 
-    <AppPanel title="最近打开" class="mt-2">
+    <AppPanel
+      :title="session.can.host_paths ? '最近打开' : '我的项目'"
+      class="mt-2"
+      data-tour="project-list"
+    >
       <template #actions>
         <AppButton size="sm" variant="ghost" @click="proj.refreshRecent()">
           <RefreshCw :size="10" />刷新
@@ -220,17 +276,28 @@ onMounted(() => void proj.refreshRecent())
         title="还没有任何项目"
         body="用右上角的「新建项目」建一个工程目录，之后它会出现在这里，下次一键打开。想先看看系统是怎么组织一部片子的，就打开演示项目。"
       >
-        <AppButton size="sm" variant="primary" :disabled="!connected" @click="startCreate()">
+        <AppButton
+          v-if="session.can.create_project"
+          size="sm"
+          variant="primary"
+          :disabled="!connected"
+          @click="startCreate()"
+        >
           <FolderPlus :size="10" />新建项目
         </AppButton>
-        <AppButton size="sm" :disabled="!connected" @click="wiz.reopen('demo')">
+        <AppButton
+          v-if="session.can.settings"
+          size="sm"
+          :disabled="!connected"
+          @click="demoing = true"
+        >
           <GraduationCap :size="10" />打开演示项目
         </AppButton>
       </EmptyState>
       <ul v-else class="divide-line-1 divide-y">
         <li
           v-for="item in proj.recent"
-          :key="item.dir"
+          :key="item.id || item.dir"
           class="flex items-center gap-2 px-3 py-1.5 text-xs"
         >
           <div class="min-w-0 flex-1">
@@ -239,15 +306,16 @@ onMounted(() => void proj.refreshRecent())
               <AppBadge v-if="item.is_open" tone="accent">已打开</AppBadge>
               <AppBadge v-if="!item.exists">目录不存在</AppBadge>
             </p>
-            <p class="text-fg-4 truncate font-mono text-2xs">{{ item.dir }}</p>
-            <p class="text-fg-4 text-2xs">
+            <p v-if="item.dir" class="text-fg-4 truncate font-mono text-2xs">{{ item.dir }}</p>
+            <p v-if="item.opened_at" class="text-fg-4 text-2xs">
               schema {{ item.schema_version }} · 上次打开 {{ fmtTime(item.opened_at) }}
             </p>
           </div>
-          <AppButton size="sm" :disabled="!connected || !item.exists" @click="open(item.dir)">
+          <AppButton size="sm" :disabled="!connected || !item.exists" @click="openItem(item)">
             <FolderOpen :size="10" />打开
           </AppButton>
           <AppButton
+            v-if="session.can.host_paths"
             size="sm"
             variant="ghost"
             title="只从最近列表移除，不动磁盘上的工程"
@@ -276,7 +344,9 @@ onMounted(() => void proj.refreshRecent())
           />
         </label>
         <details class="text-fg-3 text-2xs">
-          <summary class="cursor-pointer py-1">画布设置（{{ form.width }} × {{ form.height }} · {{ form.fps }} fps）</summary>
+          <summary class="cursor-pointer py-1">
+            画布设置（{{ form.width }} × {{ form.height }} · {{ form.fps }} fps）
+          </summary>
           <div class="grid grid-cols-4 gap-1.5">
             <label class="block">
               <span class="text-fg-3 text-2xs">宽</span>
@@ -417,5 +487,6 @@ onMounted(() => void proj.refreshRecent())
     />
 
     <ImportProjectDialog v-model:open="importing" @done="imported" />
+    <DemoProjectDialog v-if="session.can.settings" v-model:open="demoing" @done="demoed" />
   </div>
 </template>

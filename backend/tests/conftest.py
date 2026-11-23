@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+from app.ai.llm import retry as llm_retry
 from app.core import ffmpeg as ffmpeg_tool
 from app.core.config import settings
 from app.generation.providers import presets
@@ -56,6 +57,9 @@ async def db(tmp_path: Path) -> AsyncIterator[Database]:
 async def clean_runtime(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[None]:
     monkeypatch.setattr(settings, "runtime_dir", tmp_path / "runtime")
     settings.runtime_dir.mkdir(parents=True, exist_ok=True)
+    # LLM 瞬时失败的退避重试在测试里不真等：测的是「重试了几次、之后怎么样」，不是秒表。
+    monkeypatch.setattr(llm_retry, "BACKOFF", (0.0, 0.0, 0.0))
+    monkeypatch.setattr(llm_retry, "RETRY_AFTER_CAP", 0.0)
     # settings.json 也是应用级状态，且它的覆盖是写进 settings 单例的：
     # 不在这里重新 apply 一遍，上一个测试改过的调用方式会跟到下一个测试里。
     app_settings.apply()

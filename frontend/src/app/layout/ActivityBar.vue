@@ -35,6 +35,7 @@ import {
   type Feature,
 } from '@/app/features'
 import { useProjectStore } from '@/stores/project'
+import { useSessionStore } from '@/stores/session'
 import { useStoryStore } from '@/stores/story'
 import {
   PRODUCTION_MODES,
@@ -48,6 +49,7 @@ import {
 const route = useRoute()
 const router = useRouter()
 const proj = useProjectStore()
+const session = useSessionStore()
 const storyState = useStoryStore()
 
 const routePid = computed(() => (route.params.pid as string | undefined) ?? null)
@@ -107,7 +109,18 @@ async function switchProductionMode(mode: ProductionMode): Promise<void> {
 }
 
 /** 应用级功能只在没打开工程时出现——这就是「两级」的那道界。 */
-const appItems = computed<Feature[]>(() => (openPid.value ? [] : APP_NAV_FEATURES))
+/**
+ * 应用级导航。**照「这位访问者能做什么」筛一遍**（`stores/session.ts`）：预设图是「这台机器
+ * 怎么调模型」，线上部署里只有管理员管得了；素材库要 `library` 权限。摆一个点进去就是 403 的
+ * 入口，比不摆更糟。本机直连时这几项全为真，导航一个不少。
+ */
+const appItems = computed<Feature[]>(() =>
+  openPid.value
+    ? []
+    : APP_NAV_FEATURES.filter((f) =>
+        f.id === 'presets' ? session.can.settings : f.id === 'library' ? session.can.library : true,
+      ),
+)
 
 /** 概览固定放在项目列表下方，不参与素材层 / 叙事层分组。 */
 const overviewItem = computed<Feature | null>(() => {
@@ -149,12 +162,15 @@ function leaveProject(): void {
 
 <template>
   <nav
+    data-tour="nav"
     class="bg-base-1 border-line-1 flex w-rail shrink-0 flex-col items-center gap-0.5 overflow-y-auto border-r py-1.5"
   >
+    <!-- 这一栏里的 `data-tour` 是新手引导圈按钮用的锚点（`features/tour/chapters.ts`），不参与样式与行为 -->
     <!-- 打开工程后：唯一的出口。它替掉了原来那两个应用级菜单 -->
     <button
       v-if="openPid"
       type="button"
+      data-tour="nav-exit"
       class="text-fg-3 hover:text-fg-1 hover:bg-base-2 flex w-10 shrink-0 flex-col items-center gap-0.5 rounded-sm py-1 transition-colors"
       :title="`返回项目列表 · 离开这个工程的工作区（已入队的生成任务继续在后台跑，回来时接着看）${proj.current ? ` · 当前：${proj.current.name}` : ''}`"
       @click="leaveProject()"
@@ -167,6 +183,7 @@ function leaveProject(): void {
     <RouterLink
       v-if="overviewItem"
       :to="{ name: overviewItem.route, params: { pid: openPid } }"
+      :data-tour="`nav-${overviewItem.id}`"
       class="text-fg-3 hover:text-fg-1 hover:bg-base-2 relative flex w-10 shrink-0 flex-col items-center gap-0.5 rounded-sm py-1 transition-colors"
       exact-active-class="text-accent bg-base-2"
       :title="tip(overviewItem)"
@@ -179,6 +196,7 @@ function leaveProject(): void {
 
     <div
       v-if="openPid"
+      data-tour="nav-mode"
       class="border-line-1 my-1 flex w-10 shrink-0 flex-col gap-0.5 rounded-sm border p-0.5"
       role="group"
       aria-label="制作方式"
@@ -216,6 +234,7 @@ function leaveProject(): void {
       v-for="f in appItems"
       :key="f.id"
       :to="{ name: f.route }"
+      :data-tour="`nav-${f.id}`"
       class="text-fg-3 hover:text-fg-1 hover:bg-base-2 relative flex w-10 flex-col items-center gap-0.5 rounded-sm py-1 transition-colors"
       active-class="text-accent bg-base-2"
       :title="tip(f)"
@@ -237,6 +256,7 @@ function leaveProject(): void {
         v-for="f in group.items"
         :key="f.id"
         :to="{ name: f.route, params: { pid: openPid } }"
+        :data-tour="`nav-${f.id}`"
         class="text-fg-3 hover:text-fg-1 hover:bg-base-2 relative flex w-10 flex-col items-center gap-0.5 rounded-sm py-1 transition-colors"
         exact-active-class="text-accent bg-base-2"
         :title="tip(f)"
@@ -255,8 +275,11 @@ function leaveProject(): void {
       </RouterLink>
     </template>
 
+    <!-- 应用级设置是「这台机器怎么用」：线上部署里只有管理员改得了，别的访问者不摆这个入口 -->
     <RouterLink
+      v-if="session.can.settings"
       to="/settings"
+      data-tour="nav-settings"
       class="text-fg-3 hover:text-fg-1 hover:bg-base-2 mt-auto flex w-10 shrink-0 flex-col items-center gap-0.5 rounded-sm py-1"
       active-class="text-accent bg-base-2"
       title="设置 · 应用级配置、外部依赖状态与实时事件（不会退出当前工程）"

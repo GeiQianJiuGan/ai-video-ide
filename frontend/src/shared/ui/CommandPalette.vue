@@ -12,14 +12,14 @@ import { DialogContent, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } f
 import { Search } from '@lucide/vue'
 import AppBadge from './AppBadge.vue'
 import { APP_NAV_FEATURES, PROJECT_ADVANCED_FEATURES, PROJECT_NAV_FEATURES } from '@/app/features'
-import { useOnboardingStore } from '@/stores/onboarding'
 import { useShellStore } from '@/stores/shell'
+import { useTourStore } from '@/stores/tour'
 
 const props = defineProps<{ open: boolean; projectId: string | null }>()
 const emit = defineEmits<{ 'update:open': [boolean] }>()
 
 const router = useRouter()
-const wiz = useOnboardingStore()
+const tour = useTourStore()
 const shell = useShellStore()
 const query = ref('')
 const cursor = ref(0)
@@ -96,10 +96,10 @@ const entries = computed<Entry[]>(() => {
     },
     {
       key: 'onboarding',
-      title: '新手引导 · 重新走一遍',
-      desc: '演示工程、怎么配 ComfyUI 或 REST API、怎么绑定、每个功能干什么',
+      title: '新手引导 · 从头走一遍',
+      desc: '把按钮圈出来一步步带着点：进项目、备角色与场景、写剧本、生成、拼成片',
       badge: '可用',
-      go: () => void wiz.reopen(),
+      go: () => tour.restart(),
     },
   )
   const q = query.value.trim().toLowerCase()

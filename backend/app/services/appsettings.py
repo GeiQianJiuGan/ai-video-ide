@@ -55,12 +55,16 @@ class FieldSpec:
     #: `kind="text"` 用：留空时实际生效的那段内置文本。设置页把它当占位与「恢复内置默认」
     #: 的来源——内置提示词只有 `app/ai/prompts.py` 一份，前端绝不抄第二份。
     builtin: str = ""
+    #: 非空 = 这一项**不在分组里画成输入框**，由另一块专门的界面管。现在只有 `"presets"`：
+    #: 六个「用哪一份预设」的键归「默认预设」那张表（`presets.purposes()`）——以前它们是
+    #: 六个手填预设名的文本框，和预设清单上的「设为…默认」按钮说的是同一件事。
+    managed: str = ""
 
 
 #: 分组只影响配置页怎么摆，不影响存储结构。
 GROUPS: tuple[tuple[str, str], ...] = (
     ("llm", "LLM（AI 协作）"),
-    ("director", "AI 导演（免确认与一键全流程）"),
+    ("director", "AI 导演（免确认、一键全流程与长任务）"),
     ("prompt", "AI 提示词"),
     ("video", "视频生成 API"),
     ("audio", "音源生成（配音 / 环境音）"),
@@ -173,6 +177,19 @@ FIELDS: tuple[FieldSpec, ...] = (
         ),
     ),
     FieldSpec(
+        "director.context_chars",
+        "director_context_chars",
+        "director",
+        "长任务的上下文预算（字符）",
+        "int",
+        impact=(
+            "协作栏每一轮发给模型的对话最多多少字符，默认 64000（夹在 16000~800000 之间）。"
+            "长任务越往后对话越长，超了这个数就把最旧的几轮折成一份进度摘要、最近两轮原样保留，"
+            "于是上百轮的拆解不会撞上模型的上下文上限。模型端仍然报超长时会自动减半再试，"
+            "所以配大了只是多花一次被拒的请求；本机小上下文模型（8K / 16K）建议调小。"
+        ),
+    ),
+    FieldSpec(
         "prompt.breakdown",
         "prompt_breakdown",
         "prompt",
@@ -233,6 +250,7 @@ FIELDS: tuple[FieldSpec, ...] = (
         "video",
         "默认预设（两个角色共用）",
         impact="comfy_preset 时指哪一份图；下面两项留空的角色按这一份出。缺它无法生成。",
+        managed="presets",
     ),
     # 按角色再分一层：**工程没有单独绑预设时按这两项走**。R2V 与首尾帧要的入口本来就不一样，
     # 一台机器上常常是两份不同的图；只有上面那一个格子时，「工程没绑就跟随设置页」在首尾帧上
@@ -246,6 +264,7 @@ FIELDS: tuple[FieldSpec, ...] = (
             "工程没有单独绑预设时，普通镜头（图生视频）按这一份出。"
             "留空则退回上面那份共用的默认预设。"
         ),
+        managed="presets",
     ),
     FieldSpec(
         "video.flf_preset",
@@ -257,6 +276,7 @@ FIELDS: tuple[FieldSpec, ...] = (
             "（AIVS_FIRST_FRAME、AIVS_LAST_FRAME），所以常常是另一份图。"
             "留空则退回上面那份共用的默认预设。"
         ),
+        managed="presets",
     ),
     FieldSpec("video.timeout", "video_timeout", "video", "单次超时（秒）", "int"),
     # 这里刻意**没有**「参考图上限」这一项：能收几张是模型端那份图的事实
@@ -323,6 +343,7 @@ FIELDS: tuple[FieldSpec, ...] = (
             "音源图是另存的一份图：把台词那个文本框标成 AIVS_AUDIO_TEXT"
             "（只出环境音的图标 AIVS_AUDIO_PROMPT 即可）。缺它无法生成声音。"
         ),
+        managed="presets",
     ),
     FieldSpec("audio.timeout", "audio_timeout", "audio", "单次超时（秒）", "int"),
     # --- 图片：**第三条链**。角色四视图 / 地点参考图 / 道具图会被当参考素材喂进
@@ -367,6 +388,7 @@ FIELDS: tuple[FieldSpec, ...] = (
             "AIVS_* 标题，另外可选 AIVS_WIDTH / AIVS_HEIGHT）。缺它无法出图——"
             "出图用哪份图靠这里指名，不靠标题猜。"
         ),
+        managed="presets",
     ),
     FieldSpec(
         "image.size",
@@ -387,6 +409,7 @@ FIELDS: tuple[FieldSpec, ...] = (
             "超分 / 插帧用哪一份图：它必须标了 AIVS_SOURCE_VIDEO（要处理的那一段从这里进去）。"
             "留空则退回视频那份默认预设。"
         ),
+        managed="presets",
     ),
     # --- 长视频切段：全是切点参数，不涉及任何服务（只用内置 FFmpeg）。
     FieldSpec(
@@ -542,6 +565,7 @@ class AppSettingsService:
                     "impact": spec.impact,
                     #: 留空时实际生效的那段内置文本（只有 kind="text" 有）。
                     "builtin": spec.builtin,
+                    "managed": spec.managed,
                     "source": self._source_of(spec.key, overrides),
                     "value": None if secret else value,
                     "masked": mask(str(value)) if secret else None,

@@ -211,6 +211,7 @@ function startResize(e: PointerEvent): void {
 <template>
   <section
     v-if="panel.open"
+    data-tour="console"
     class="border-line-1 bg-base-1 flex shrink-0 flex-col border-t"
     :style="{ height: `${panel.height}px` }"
   >

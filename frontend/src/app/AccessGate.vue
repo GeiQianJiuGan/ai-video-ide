@@ -2,6 +2,7 @@
 import { onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, ApiError } from '@/shared/api/client'
+import { useSessionStore } from '@/stores/session'
 
 const ready = ref(false)
 const loading = ref(true)
@@ -10,6 +11,7 @@ const error = ref('')
 const suggestions = ref<string[]>([])
 const sessionRequired = ref(false)
 const router = useRouter()
+const session = useSessionStore()
 
 function showError(cause: unknown) {
   error.value = cause instanceof ApiError ? `${cause.title}：${cause.detail}` : String(cause)
@@ -22,6 +24,9 @@ async function check() {
   try {
     const status = await api.get<{ authenticated: boolean; required: boolean }>('/auth/status')
     sessionRequired.value = status.required
+    // 先弄清「这位访问者能做什么」再放页面进来：页面一挂载就会照它决定拉哪份项目列表、
+    // 画不画主机路径那几个入口——晚一步，线上的受限 Key 就会先撞上一串 403。
+    if (status.authenticated) await session.load()
     ready.value = status.authenticated
   } catch (cause) {
     showError(cause)
@@ -39,6 +44,7 @@ async function login() {
     // 检查 Cookie 确实被浏览器保存，避免 HTTP 部署下出现登录成功却不能访问。
     const status = await api.get<{ authenticated: boolean }>('/auth/status')
     if (!status.authenticated) throw new Error('登录会话未保存。服务部署请使用 HTTPS，或由管理员配置本地 HTTP 会话。')
+    await session.load()
     ready.value = true
   } catch (cause) {
     showError(cause)

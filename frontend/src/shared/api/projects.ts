@@ -192,6 +192,14 @@ export const projectsApi = {
   create: (input: CreateProjectInput) => api.post<Project>('/projects', input),
   open: (dir: string) => api.post<Project>('/projects/open', { dir }),
   recent: () => api.get<RecentProject[]>('/projects/recent'),
+  /**
+   * 这位访问者**有权访问**的项目（持久登记的那份，按 id）。线上部署的非管理员用它代替
+   * `recent()`：最近列表与按目录打开都要碰主机路径，只有管理员能用；这里不带 `dir`。
+   */
+  list: () =>
+    api.get<{
+      items: { id: string; name: string; exists: boolean; is_open: boolean; dir?: string }[]
+    }>('/projects?limit=200'),
   forget: (dir: string) => api.post<void>('/projects/recent/forget', { dir }),
   get: (pid: string) => api.get<Project>(`/projects/${pid}`),
   close: (pid: string) => api.post<void>(`/projects/${pid}/close`),

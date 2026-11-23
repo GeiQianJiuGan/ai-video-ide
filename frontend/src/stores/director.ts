@@ -14,13 +14,13 @@ import type { ProductionMode } from '@/app/productionNavigation'
  *      suggestions），成功的那几条正常消失。
  *   4. **LLM 没配置不是错误**——`llm.configured === false` 时页面显示去设置页的引导；
  *      这一栏关掉，流程图手动编排照旧能走完全程。
- *   5. **说话走流式**（`send()` → `directorApi.chatStream`）：文字进 `live`、工具调用进
- *      `trace`、提案一条条进 `pending`——**提案产出即可审**，不用等这一轮说完。
- *      流里的 `error` 已经被接口层抛成 `ApiError`，所以这里对「开流前失败」与
- *      「半路挂了」只有一套处理。
- *   6. **点「停」= abort，不是失败**：已经收到的照旧有效，但那一轮**没落成记录**
- *      （后端是在收尾时才写的），所以 `unsaved` 置真，界面必须说出「刷新会丢」——
- *      静默丢掉用户看过的东西是最糟的一种。
+ *   5. **说话 = 起一轮后台协作，再订阅它的事件**（`send()` → `startRun` + `follow`）：
+ *      文字进 `live`、工具调用进 `trace`、提案一条条进 `pending`——**提案产出即可审**，
+ *      不用等这一轮说完。那一轮跑在后端的后台任务里，**不绑在这条连接上**：流里的 `error`
+ *      已经被接口层抛成 `ApiError`，所以这里对「没起来」与「半路挂了」只有一套处理。
+ *   6. **点「停」= 请后端停下那一轮**（`stop()`），不是掐断连接。停不是失败：已经收到的
+ *      照旧有效，而且**后端会把它们落成记录**再收尾——以前这一轮什么都不落，界面只能挂
+ *      一句「刷新会丢」。
  *   7. **附件只是输入法**（`attach()`）：一份 Word 剧本 / Excel 分镜表抽成文字**塞进
  *      `draft`**，没落库、没落盘、没出网，也不要求配好 LLM。抽出来什么用户先看得见、
  *      改得动，按下发送才跟着那句话一起走；`attached` 留着「按 gb18030 读的」
@@ -32,20 +32,33 @@ import type { ProductionMode } from '@/app/productionNavigation'
  *   9. **一键全流程（`autopilot()`）不是 chat 的一种**：它自己就是四步落库，回来的
  *      `stages` / `warnings` / `images.skipped` 必须原样显示（跳过不是失败，但必须说出来），
  *      半路断了也是 201 + `halted`——已经落的一条都不回滚，所以照样要重拉历史与流程图。
+ *  10. **断线自动接回去**（`follow()`）：流没等到收尾事件就断了，不是这一轮的失败——
+ *      它在后端照跑。带着最后收到的序号再订阅一次，一个字都不丢；实在连不上后端才报错。
+ *  11. **刷新页面 / 换工程回来也接得上**（`load()`）：历史里的 `run` 块说有一轮在跑，
+ *      就从头回放它已经发生的事，再跟着直播。长任务要跑几十分钟，不该要求这一页一直开着。
+ *  12. **没做完不是失败**（`unfinished`）：转满轮数、连续空转、被停下、半路出错，记在那条
+ *      assistant 记录的 `ended` 上——判据来自历史而不是内存，刷新之后「继续」还在。
  */
 
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { ApiError } from '@/shared/api/client'
+import { useShellStore } from '@/stores/shell'
 import {
   directorApi,
   type DirectorApply,
   type DirectorAttachment,
   type DirectorAutoApplied,
   type DirectorAutopilot,
+  type DirectorDone,
+  type DirectorEnded,
   type DirectorHistory,
   type DirectorOp,
+  type DirectorRetry,
+  type DirectorRun,
+  type DirectorRunEvent,
   type DirectorScope,
+  type DirectorStarted,
   type DirectorToolStep,
   type DirectorTurn,
 } from '@/shared/api/director'
@@ -65,6 +78,24 @@ export interface ToolTrace {
   error: string
 }
 
+/** 足迹只留最近这么多步。长任务一轮上百次工具调用，全留着这一栏就只剩这一列了。 */
+const TRACE_KEEP = 8
+/** 流断了之后最多接回去试几次。间隔逐次拉长（1 秒、2 秒…封顶 5 秒），总共二十秒出头。 */
+const RECONNECT_TRIES = 6
+/** 哪几种收尾算「没做完」（界面给一颗「继续」）。`done` 是说完了，不算。 */
+const UNFINISHED = new Set<string>(['limit', 'stall', 'json', 'stopped', 'error'])
+
+/**
+ * 「继续」发出去的那句话。**它是一条普通的 user 消息**——用户回头看得见这一下到底跟 AI
+ * 说了什么；后端没有「续跑」这个概念，接着做靠的是它自己用读工具看清现状。
+ */
+export const CONTINUE_PROMPT =
+  '继续完成上一轮没做完的部分。先用读工具看清现在库里已经有什么，已经有的不要重复提。'
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
 export const useDirectorStore = defineStore('director', () => {
   const history = ref<DirectorHistory | null>(null)
   /** 待审的提案。空数组 = 没有要审的东西。 */
@@ -80,16 +111,29 @@ export const useDirectorStore = defineStore('director', () => {
 
   /** 正在写的那段话（流式）。收尾后清空——那时候它已经落成一条 assistant 记录了。 */
   const live = ref('')
-  /** 这一轮的工具足迹。下一轮开始时清掉。 */
+  /** 这一轮的工具足迹，**只留最近 `TRACE_KEEP` 步**。下一轮开始时清掉。 */
   const trace = ref<ToolTrace[]>([])
-  /** true = 正在流。用来画光标与「停」按钮。 */
+  /** 这一轮一共走完了几步工具调用、其中几步没成（足迹被截短之后靠它交代全貌）。 */
+  const steps = ref({ total: 0, failed: 0 })
+  /** true = 正订阅着一轮在跑的协作。用来画光标、进度与「停」按钮。 */
   const streaming = ref(false)
-  /** true = 手上这几条提案还没落成记录（用户中途点了「停」），刷新会丢。 */
-  const unsaved = ref(false)
+  /**
+   * 正订阅着的那一轮（没有就是 null）。`rounds` / `limit` / `ops` 跟着事件走——
+   * 长任务得说清「走到第几轮了、攒了几条」，而不是只有一个转圈。
+   */
+  const run = ref<DirectorRun | null>(null)
+  /** true = 起那一轮的请求还没回来。很短，但这一下也不该能连点两次。 */
+  const starting = ref(false)
+  /** true = 已经请后端停下那一轮，正等它把记录落完。 */
+  const stopping = ref(false)
+  /** 问模型那一下瞬时失败、后端正在等着重试时是那条说明，否则 null。**这不是错误。** */
+  const retrying = ref<DirectorRetry | null>(null)
+  /** true = 和后端的事件流断了，正在接回去（那一轮在后端照跑）。 */
+  const reconnecting = ref(false)
 
   /**
    * 待随下一条消息发送的附件。**它是真正会跟着消息走的东西**（不再灌进输入框）：
-   * 发送时一并交给 `chatStream`，成功收尾后清空。每条还带着「按什么读的 / 有没有截断」
+   * 发送时一并交给 `startRun`，那一轮起来之后清空（没起来就原样留着）。每条还带着「按什么读的 / 有没有截断」
    * 这些必须显示出来的话。
    */
   const attached = ref<DirectorAttachment[]>([])
@@ -99,8 +143,15 @@ export const useDirectorStore = defineStore('director', () => {
   const busy = ref(false)
   const lastError = ref<ApiError | null>(null)
 
-  /** 当前那条流的 abort 句柄。刻意不放进 ref：它不参与渲染。 */
+  /** 当前那条订阅流的 abort 句柄。刻意不放进 ref：它不参与渲染。 */
   let running: AbortController | null = null
+  /**
+   * 第几次订阅。每次 `follow()` / `detach()` 都 +1；旧的那次循环醒来发现对不上就自己退出，
+   * 一个字都不再往状态里写——换工程之后，上一个工程那一轮的提案不该冒到这一个工程的栏里。
+   */
+  let session = 0
+  /** 正订阅着的是哪个工程的。 */
+  let followingPid = ''
 
   const turns = computed<DirectorTurn[]>(() => history.value?.turns ?? [])
   /** 只把人与 AI 说的话画成气泡；提案那几条走右边的 Diff 列表。 */
@@ -119,6 +170,19 @@ export const useDirectorStore = defineStore('director', () => {
       .reverse()
       .find((t) => t.role === 'proposal' || t.role === 'applied')
     return last && last.role === 'proposal' ? last.id : ''
+  })
+  /**
+   * 上一轮**没做完**时是那条 assistant 记录的 id 与收尾方式，否则 null。
+   *
+   * 判据：对话里最后一句是 AI 说的，且它的 `content.ended` 是「没做完」那几种（转满轮数 /
+   * 空转 / 参数损坏 / 被停下 / 出错）。**它来自历史而不是内存**——后台那一轮可能在没人看的
+   * 时候结束，刷新页面之后那颗「继续」也得还在。
+   */
+  const unfinished = computed<{ id: string; ended: DirectorEnded } | null>(() => {
+    const last = [...turns.value].reverse().find((t) => t.role === 'user' || t.role === 'assistant')
+    if (!last || last.role !== 'assistant') return null
+    const ended = String((last.content as { ended?: unknown }).ended ?? '')
+    return UNFINISHED.has(ended) ? { id: last.id, ended: ended as DirectorEnded } : null
   })
   const llm = computed(() => history.value?.llm ?? null)
   const configured = computed(() => Boolean(history.value?.llm.configured))
@@ -163,19 +227,62 @@ export const useDirectorStore = defineStore('director', () => {
     pending.value = last && last.role === 'proposal' ? opsOf(last) : []
   }
 
+  /** 把正在写的那段话、足迹与那几条状态说明清掉。新的一轮开始 / 放手时用。 */
+  function resetLive(): void {
+    live.value = ''
+    trace.value = []
+    steps.value = { total: 0, failed: 0 }
+    retrying.value = null
+    reconnecting.value = false
+  }
+
+  /**
+   * 放手：不再订阅（**那一轮在后端照跑**）。换工程时用——回到那个工程时 `load()` 会看见
+   * 它还在跑，再接回去。
+   */
+  function detach(): void {
+    session += 1
+    running?.abort()
+    running = null
+    followingPid = ''
+    streaming.value = false
+    stopping.value = false
+    run.value = null
+    resetLive()
+  }
+
+  /**
+   * 拉历史。**顺带把在后台跑着的那一轮接回来**：刷新了页面、换了工程又回来，
+   * `run` 块说它还在跑，就从头回放它已经发生的事再跟着直播（`follow`，不等它）。
+   *
+   * 正订阅着这个工程的那一轮时只换历史、不动待审列表——那几条是事件流一条条送来的，
+   * 拿「最后一条 proposal 记录」去盖只会盖成上一轮的。
+   */
   async function load(pid: string): Promise<void> {
+    if (followingPid && followingPid !== pid) detach()
     await guarded(async () => {
-      history.value = await directorApi.history(pid)
+      const state = await directorApi.history(pid)
+      history.value = state
+      if (streaming.value && followingPid === pid) return
       restorePending()
-      unsaved.value = false
+      if (state.run?.status === 'running') {
+        pending.value = []
+        resetLive()
+        void follow(pid, state.run, 0)
+      }
     })
   }
 
   /** 一次工具调用的开始 / 结束落到足迹上。`done` 认最近那条同名的未完成项。 */
   function noteTool(step: DirectorToolStep): void {
     if (step.phase === 'start') {
-      trace.value = [...trace.value, { name: step.name, running: true, ok: true, error: '' }]
+      const row = { name: step.name, running: true, ok: true, error: '' }
+      trace.value = [...trace.value, row].slice(-TRACE_KEEP)
       return
+    }
+    steps.value = {
+      total: steps.value.total + 1,
+      failed: steps.value.failed + (step.ok === false ? 1 : 0),
     }
     const rows = [...trace.value]
     for (let i = rows.length - 1; i >= 0; i -= 1) {
@@ -205,19 +312,25 @@ export const useDirectorStore = defineStore('director', () => {
     if (!done.auto_applied) return
     const failed = done.failed ?? []
     lastApply.value = { applied: done.applied ?? [], failed, count: done.count ?? 0 }
+    // 库真的变了：招呼开着的那一页重拉（`shell.appliedTick`，流程图 / 剧本页都盯着它）。
+    // **由 store 来喊而不是协作栏组件**：那一轮跑在后台，收尾时这一栏很可能是收起来的
+    // （组件已经卸载），可幕与镜头已经落进库了，页面上不该还是旧的。
+    if ((done.count ?? 0) > 0) useShellStore().bumpApplied()
     const keep = new Set(failed.map((f) => f.temp_id ?? ''))
     pending.value = pending.value.filter((op) => keep.has(op.temp_id))
   }
 
   /**
-   * 说一句话，一边收一边显示。**不落业务库**——回来的只是提案。
+   * 说一句话：起一轮后台协作，然后订阅它（不等它讲完）。**不落业务库**——回来的只是提案。
    *
-   * **免确认模式开着时是唯一的例外**：`done` 里带着落库回执，那几条这一刻已经在库里了，
-   * 交给 `noteAutoApplied()` 把它们移出待审列表。口径只有后端一份，这里不猜开没开。
+   * 回 `true` = 那一轮**起来了**（之后的进展看 `streaming` / `run`）；`false` = 没起来，
+   * 原因在 `lastError`。**没起来时附件与手上的待审提案原样留着**：消息是空的 / LLM 没配 /
+   * 已经有一轮在跑，都不该让用户把挂好的那份剧本再传一遍。
+   *
+   * **免确认模式开着时是唯一的例外**：收尾那条 `done` 里带着落库回执，那几条这一刻已经在
+   * 库里了，交给 `noteAutoApplied()` 把它们移出待审列表。口径只有后端一份，这里不猜开没开。
    *
    * `scope` 只透传给后端拼系统提示词（剧本页 / 流程图页），不落库：两页共用同一个会话。
-   * 「转了太多轮」「半路断线」都是 `ApiError`，但**提案照旧保留**：后端在报错之前
-   * 已经把它们落成记录了，用户还能接着审。
    */
   async function send(
     pid: string,
@@ -225,62 +338,181 @@ export const useDirectorStore = defineStore('director', () => {
     scope: DirectorScope = 'flow',
     productionMode?: ProductionMode,
   ): Promise<boolean> {
-    if (streaming.value || autopiloting.value) return false
-    const ctl = new AbortController()
-    running = ctl
-    streaming.value = true
-    busy.value = true
+    if (streaming.value || starting.value || autopiloting.value) return false
     lastError.value = null
+    starting.value = true
+    let started: DirectorStarted
+    try {
+      started = await directorApi.startRun(pid, message, scope, [...attached.value], productionMode)
+    } catch (err) {
+      lastError.value = err instanceof ApiError ? err : null
+      return false
+    } finally {
+      starting.value = false
+    }
+    // 起来了：这几份附件归这条消息了，手上那几条陈旧的待审提案让位给这一轮。
+    attached.value = []
     lastApply.value = null
     lastAutopilot.value = null
     degraded.value = false
-    unsaved.value = false
-    live.value = ''
-    trace.value = []
     pending.value = []
-    // 这几份附件要跟着这条消息一起走。抓一份快照再清空——发出去之后它们就归这条消息了。
-    const atts = [...attached.value]
-    attached.value = []
-    let ok = false
-    try {
-      for await (const event of directorApi.chatStream(
-        pid,
-        message,
-        scope,
-        ctl.signal,
-        atts,
-        productionMode,
-      )) {
-        if (event.event === 'delta') live.value += event.data.text
-        else if (event.event === 'tool') noteTool(event.data)
-        else if (event.event === 'op') pending.value = [...pending.value, event.data]
-        else if (event.event === 'done') {
-          degraded.value = event.data.degraded
-          noteAutoApplied(event.data)
-          ok = true
-        }
+    resetLive()
+    // 自己那句话直接接在历史后面（后端把刚落的那条 user 记录带回来了），不用再拉一遍。
+    if (history.value) {
+      history.value = {
+        ...history.value,
+        turns: [...history.value.turns, started.turn],
+        run: started.run,
       }
-    } catch (err) {
-      lastError.value = err instanceof ApiError ? err : null
-    } finally {
-      streaming.value = false
-      busy.value = false
-      running = null
     }
-    if (ctl.signal.aborted) {
-      // 停在半路：这一轮没落成记录。已经收到的提案与文字留着，但必须说清刷新会丢。
-      unsaved.value = pending.value.length > 0 || live.value.length > 0
-      return false
-    }
-    // 正常收尾与半路报错，后端都已经落好记录了——重拉历史，把 live 交给那条 assistant 气泡。
-    history.value = await directorApi.history(pid).catch(() => history.value)
-    live.value = ''
-    return ok
+    void follow(pid, started.run, 0)
+    return true
   }
 
-  /** 点「停」。abort 不算失败：已经收到的照旧有效（但没落成记录，见 `unsaved`）。 */
-  function stop(): void {
-    running?.abort()
+  /** 一条事件落到状态上。收尾事件（`done`）原样回给调用方，别的回 null。 */
+  function onEvent(event: DirectorRunEvent): DirectorDone | null {
+    const now = run.value
+    if (event.event === 'round') {
+      if (now) run.value = { ...now, rounds: event.data.n, limit: event.data.limit }
+      retrying.value = null
+    } else if (event.event === 'delta') {
+      live.value += event.data.text
+      retrying.value = null
+    } else if (event.event === 'tool') {
+      noteTool(event.data)
+      retrying.value = null
+    } else if (event.event === 'op') {
+      pending.value = [...pending.value, event.data]
+      // 条数以手上这份为准，不在快照的数上累加：接回去从头回放时，快照里的 `ops` 已经
+      // 把这几条数过一遍了，再加就成了两倍。
+      if (now) run.value = { ...now, ops: pending.value.length }
+    } else if (event.event === 'retry') {
+      // 失败那次已经写出来的字不算数：重试会把这一轮重写一遍，不拿掉就是两份。
+      // 后端数的是字符（码点），所以这里也按码点切，别把一个表情切成两半。
+      const chars = Array.from(live.value)
+      live.value = chars.slice(0, Math.max(0, chars.length - event.data.discard)).join('')
+      retrying.value = event.data
+    } else if (event.event === 'done') {
+      return event.data
+    }
+    return null
+  }
+
+  /**
+   * 订阅一轮在后端跑着的协作，直到它收尾。**从不抛**——结局都落在状态上。
+   *
+   * 四种结局，后端都已经把记录落好了，所以收尾一律重拉历史：
+   *   · 收到 `done`：正常说完 / 转满轮数 / 被停下（看 `ended`）。待审列表以 `done.ops`
+   *     为准——中途断线漏收的 `op` 事件也都在里面；
+   *   · 流里来了 `error`（接口层抛成 `ApiError`）：后端已经把它记在那条 assistant 记录上，
+   *     对话里照历史画出来（记录没拉到时才进 `lastError` 兜底）；已经攒出的提案照历史恢复；
+   *   · **流断了但那一轮还在跑**：带着最后收到的序号接回去（`RECONNECT_TRIES` 次，间隔
+   *     逐次拉长）。这不是那一轮的失败，所以期间只亮「正在接回去」，不报错；
+   *   · 它在我们断线期间自己讲完了，或者后端重启过（`NOT_FOUND` + `run_id`）：照历史对齐。
+   *
+   * `session` 对不上就立刻退出、什么都不写：用户已经换了工程（`detach`）或开了新的一轮。
+   */
+  async function follow(pid: string, target: DirectorRun, after = 0): Promise<void> {
+    const mine = ++session
+    followingPid = pid
+    // 从头回放时进度也从头数（`round` / `op` 事件会把它们重新走到位）；快照里的数只在
+    // 第一条事件到来之前当个占位，免得界面闪一下「第 0 轮」。
+    run.value = { ...target }
+    streaming.value = true
+    let cursor = after
+    let done: DirectorDone | null = null
+    let failure: ApiError | null = null
+    let settled = false
+    let misses = 0
+    try {
+      while (!settled) {
+        const ctl = new AbortController()
+        running = ctl
+        try {
+          for await (const event of directorApi.followRun(pid, target.id, cursor, ctl.signal)) {
+            if (mine !== session) return
+            cursor = event.seq || cursor
+            misses = 0
+            reconnecting.value = false
+            done = onEvent(event) ?? done
+          }
+          settled = done !== null
+        } catch (err) {
+          if (mine !== session) return
+          const gone =
+            err instanceof ApiError && err.code === 'NOT_FOUND' && 'run_id' in err.relatedIds
+          if (gone) settled = true
+          else if (err instanceof ApiError && err.code !== 'NETWORK_ERROR') {
+            failure = err
+            settled = true
+          }
+        }
+        // 流是被 `detach()` 掐断的（换了工程 / 清空了记录）：它会照常结束而不是抛，
+        // 所以这里得再对一次——不然下面就替一个已经放手的工程亮起「正在接回去」了。
+        if (mine !== session) return
+        if (settled) break
+        // 流没等到收尾就断了。那一轮在后端照跑：看看它还在不在，在就接回去。
+        misses += 1
+        reconnecting.value = true
+        await sleep(Math.min(1000 * misses, 5000))
+        if (mine !== session) return
+        try {
+          const state = await directorApi.history(pid)
+          if (mine !== session) return
+          settled = state.run?.id !== target.id
+        } catch (err) {
+          if (mine !== session) return
+          const offline = err instanceof ApiError && err.code === 'NETWORK_ERROR'
+          if (!offline || misses >= RECONNECT_TRIES) {
+            failure = err instanceof ApiError ? err : null
+            settled = true
+          }
+        }
+      }
+      const fresh = await directorApi.history(pid).catch(() => null)
+      if (mine !== session) return
+      if (fresh) history.value = fresh
+      // 那一轮出错时后端把四要素记在了那条 assistant 记录上，对话里已经画出来了——
+      // 底下的错误面板就不再报第二遍（同一件事两块红色，看着像出了两个错）。
+      // 记录没拉到 / 没记上（后端根本连不上）时才用面板兜底，绝不让它悄悄消失。
+      if (failure && unfinished.value?.ended !== 'error') lastError.value = failure
+      // 那段正在写的话交给刚落下的那条 assistant 气泡——历史只有一份真源。
+      live.value = ''
+      if (done) {
+        degraded.value = done.degraded
+        pending.value = [...done.ops]
+        noteAutoApplied(done)
+      } else if (fresh) {
+        restorePending()
+      }
+    } finally {
+      if (mine === session) {
+        running = null
+        followingPid = ''
+        streaming.value = false
+        stopping.value = false
+        retrying.value = null
+        reconnecting.value = false
+        run.value = null
+      }
+    }
+  }
+
+  /**
+   * 点「停」：请后端停下那一轮。**停不是失败**——后端先把已经说过的话与攒出的提案落成
+   * 记录，再用一条 `done`（`stopped`）收尾，订阅那边（`follow`）照常重拉历史。
+   * 所以这里成功时什么都不用收拾；只有这一下请求本身没发成才报错。
+   */
+  async function stop(pid: string): Promise<void> {
+    const target = run.value
+    if (!target || stopping.value) return
+    stopping.value = true
+    try {
+      await directorApi.stopRun(pid, target.id)
+    } catch (err) {
+      lastError.value = err instanceof ApiError ? err : null
+      stopping.value = false
+    }
   }
 
   /**
@@ -330,7 +562,6 @@ export const useDirectorStore = defineStore('director', () => {
       const asked = new Set(ops.map((op) => op.temp_id))
       // 成功的走掉、失败的留下继续显示错误；没提交的那几条不动。
       pending.value = pending.value.filter((op) => !asked.has(op.temp_id) || failed.has(op.temp_id))
-      if (!pending.value.length) unsaved.value = false
       history.value = await directorApi.history(pid).catch(() => history.value)
       return out
     } catch {
@@ -391,21 +622,22 @@ export const useDirectorStore = defineStore('director', () => {
       autopiloting.value = false
       history.value = await directorApi.history(pid).catch(() => history.value)
       restorePending()
-      unsaved.value = false
     }
   }
 
-  /** 清空协作记录。已经落库的改动不受影响——那是库里的数据，不是聊天记录。 */
+  /**
+   * 清空协作记录。已经落库的改动不受影响——那是库里的数据，不是聊天记录。
+   *
+   * 有一轮在跑时后端会先停下它再清（不然它收尾时又往里写两条），所以这里先放手。
+   */
   async function clear(pid: string): Promise<void> {
+    detach()
     await guarded(async () => {
       await directorApi.clear(pid)
       history.value = await directorApi.history(pid)
       pending.value = []
       lastApply.value = null
       lastAutopilot.value = null
-      live.value = ''
-      trace.value = []
-      unsaved.value = false
       attached.value = []
     })
   }
@@ -428,8 +660,14 @@ export const useDirectorStore = defineStore('director', () => {
     degraded,
     live,
     trace,
+    steps,
     streaming,
-    unsaved,
+    run,
+    starting,
+    stopping,
+    retrying,
+    reconnecting,
+    unfinished,
     attachInfo,
     attached,
     attaching,

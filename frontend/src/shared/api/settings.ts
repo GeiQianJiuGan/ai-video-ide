@@ -43,6 +43,11 @@ export interface SettingField {
    * 前端绝不抄第二份。
    */
   builtin: string
+  /**
+   * 非空 = 这一项**不在分组里画成输入框**，由另一块专门的界面管。现在只有 `'presets'`：
+   * 六个「用哪一份预设」的键归「默认预设」那张表（`PresetListing.purposes`）。
+   */
+  managed: string
   source: SettingSource
   /** secret 字段恒为 null。 */
   value: string | number | boolean | null
@@ -180,6 +185,10 @@ export interface PresetRow {
   prompt_ok?: boolean
   /** 出图就绪 = 有提示词入口 **且**标了 `AIVS_IMAGE`。 */
   t2i_ready?: boolean
+  /** 能做二次处理（标了 `AIVS_SOURCE_VIDEO`）。 */
+  refine_ready?: boolean
+  /** 能出声音（标了 `AIVS_AUDIO_TEXT` 或 `AIVS_AUDIO_PROMPT`）。 */
+  audio_ready?: boolean
   /** 有没有画幅入口（`AIVS_WIDTH` / `AIVS_HEIGHT`）。没有就出图里原本的画幅。 */
   size_ok?: boolean
   /** 有没有首帧入口。没有不影响 `ready`，但首帧只能当参考图 1 送进去。 */
@@ -203,11 +212,46 @@ export interface PresetRow {
   ref_hint: string
 }
 
+/**
+ * 「默认预设」那张表的一行：一种用途用哪一份图。**界面上设应用级默认预设只有这一个入口**
+ * （「预设 Workflow」页与设置页画的是同一个组件）。口径全在后端（`presets.purposes()`），
+ * 前端一条就绪判断都不算。
+ */
+export interface PresetPurpose {
+  /** r2v 普通镜头 / flf 衔接与转场 / refine 二次处理 / image 出图 / audio 声音。 */
+  id: string
+  label: string
+  /** 这一行写的设置键。 */
+  key: string
+  /** 在这一行重选时要一并清掉的老格子（旧版的「R2V 单独默认」）。 */
+  clears: string[]
+  /** 这一行自己选的那一份；空串 = 没单独选。 */
+  value: string
+  /** true = 留空时沿用「普通镜头」那一行。 */
+  inherits: boolean
+  /** 留空时沿用的那一份（没有就是空串）。 */
+  fallback: string
+  /** 最终会提交的那一份。 */
+  effective: string
+  /** 能干这件事的图。 */
+  options: string[]
+  ready: boolean
+  /** 不能用时的一句话原因；能用时是空串。 */
+  issue: string
+}
+
+export interface PresetPurposes {
+  rows: PresetPurpose[]
+  /** 要说出来的话（比如这台机器还留着旧版的格子）。原样显示。 */
+  notes: string[]
+}
+
 export interface PresetListing {
   dir: string
   items: PresetRow[]
   /** 「怎么把图改成本工具认的样子」——后端给的步骤，直接显示。 */
   how_to: string[]
+  purposes: PresetPurposes
 }
 
 export type SettingsPatch = Record<string, string | number | boolean | null>

@@ -401,7 +401,7 @@ class ImageService:
                     "还没有指定出图用哪一份预设",
                     f"{proto.label} 认的是模型端保存的那份 T2I 图，设置里 `image.preset` 是空的。",
                     [
-                        "在设置页的「图片生成 API」里选一份图片预设",
+                        "到「预设 Workflow」页，在「默认预设」的「出图」那一行选一份",
                         "那份图要标好 AIVS_PROMPT / AIVS_NEGATIVE"
                         "（宽高可选 AIVS_WIDTH / AIVS_HEIGHT）",
                         image_protocols.MANUAL_WAY_OUT,

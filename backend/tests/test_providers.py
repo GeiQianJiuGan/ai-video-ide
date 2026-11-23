@@ -597,7 +597,7 @@ async def test_preset_submit_without_a_chosen_preset_points_at_the_button_by_rol
     （与「预设 Workflow」页上那几颗按钮同一份字，说成别的字用户在页面上就找不到它）。
     """
     provider = ComfyPresetProvider(client=FakeComfy())  # type: ignore[arg-type]
-    for mode, action in (("i2v", "设为 R2V 默认"), ("flf", "设为首尾帧默认")):
+    for mode, action in (("i2v", "普通镜头"), ("flf", "衔接与转场")):
         with pytest.raises(AppError) as caught:
             await provider.submit(VideoRequest(mode=mode), client_id="aivs-test")
         assert caught.value.code == "MISSING_CAPABILITY"
@@ -715,7 +715,7 @@ async def test_preset_probe_names_the_missing_default_and_the_button_to_fix_it(
     assert caught.value.code == "NOT_FOUND"
     assert "被删了的" in caught.value.detail
     assert caught.value.related_ids["missing"] == ["被删了的"]
-    assert any("设为首尾帧默认" in s for s in caught.value.suggestions)
+    assert any("衔接与转场" in s for s in caught.value.suggestions)
 
 
 async def test_preset_poll_reports_comfy_execution_errors_in_plain_words() -> None:

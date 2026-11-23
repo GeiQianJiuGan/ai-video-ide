@@ -9,6 +9,7 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { ApiError } from '@/shared/api/client'
+import { useSessionStore } from '@/stores/session'
 import {
   projectsApi,
   type CreateProjectInput,
@@ -37,9 +38,26 @@ export const useProjectStore = defineStore('project', () => {
     throw err
   }
 
+  /**
+   * 项目列表。**能碰主机路径的（本机 / 线上管理员）读「最近打开」**；不能的读「我有权访问的
+   * 项目」——那份按 id 列、不带目录，于是线上的受限 Key 进来看到的是自己的项目，而不是一条 403。
+   */
   async function refreshRecent(): Promise<void> {
     try {
-      recent.value = await projectsApi.recent()
+      if (useSessionStore().can.host_paths) {
+        recent.value = await projectsApi.recent()
+        return
+      }
+      const { items } = await projectsApi.list()
+      recent.value = items.map((row) => ({
+        id: row.id,
+        name: row.name,
+        dir: '',
+        schema_version: 0,
+        opened_at: '',
+        exists: row.exists,
+        is_open: row.is_open,
+      }))
     } catch (err) {
       lastError.value = err instanceof ApiError ? err : null
     }
@@ -77,6 +95,21 @@ export const useProjectStore = defineStore('project', () => {
       const project = adopt(await projectsApi.open(dir))
       await refreshRecent()
       return project
+    } catch (err) {
+      return fail(err)
+    } finally {
+      busy.value = false
+    }
+  }
+
+  /**
+   * 按 id 进一个项目。线上部署里项目是按 id 授权的，访问者不知道（也不该知道）它在后端机器上
+   * 的哪个目录；后端收到带 pid 的请求会自己把登记过的项目打开。
+   */
+  async function openById(pid: string): Promise<Project> {
+    busy.value = true
+    try {
+      return adopt(await projectsApi.get(pid))
     } catch (err) {
       return fail(err)
     } finally {
@@ -146,6 +179,7 @@ export const useProjectStore = defineStore('project', () => {
     migration,
     isOpen,
     refreshRecent,
+    openById,
     create,
     open,
     ensure,

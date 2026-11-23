@@ -759,6 +759,7 @@ function goShot(shotId: string | null): void {
         variant="primary"
         :disabled="tl.busy"
         :title="assembleTitle"
+        data-tour="timeline-assemble"
         @click="assemble(false)"
       >
         <Wand2 :size="10" />自动装配<template v-if="tl.syncPending"
@@ -983,7 +984,7 @@ function goShot(shotId: string | null): void {
                 · 最近 {{ latestExport.status === 'done' ? '导出完成' : latestExport.status }}：{{ latestExport.path }}
               </span>
               <div class="ml-auto flex items-center gap-1">
-                <AppButton size="sm" :disabled="tl.busy || tl.clips.length === 0" @click="runExport()">
+                <AppButton size="sm" data-tour="timeline-export" :disabled="tl.busy || tl.clips.length === 0" @click="runExport()">
                   <Download :size="10" />导出成片
                 </AppButton>
                 <AppButton size="sm" variant="ghost" :disabled="tl.busy" @click="openExportFolder()">

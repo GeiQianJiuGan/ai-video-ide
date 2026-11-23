@@ -16,11 +16,13 @@
   --color-line-1: #2a2f37;
   --color-line-2: #363c46;
 
-  /* 前景四级 */
+  /* 前景四级。后两级是全应用用得最多的两种字色（说明文字、提示、占位），以前在面板底色上
+     的对比度只有 3.9:1 与 2.3:1——十一号字配这个对比度，整页说明基本读不清。
+     现在四级在 base-1 / base-2 上都过 4.5:1（WCAG AA），层次靠字重与字号拉开，不靠看不见。 */
   --color-fg-1: #e6e9ee;
   --color-fg-2: #a8b0bd;
-  --color-fg-3: #6f7885;
-  --color-fg-4: #4c545f;
+  --color-fg-3: #949dab;
+  --color-fg-4: #808997;
 
   /* 单一强调色（青绿） */
   --color-accent: #2dd4bf;
@@ -58,6 +60,22 @@
   body,
   #app {
     height: 100%;
+  }
+
+  /* 告诉浏览器这是深色界面：原生下拉的弹出列表、复选框、日期控件、滚动条都跟着画成深色。
+     不说的话，深色面板上点开一个下拉会弹出一块刺眼的白底列表。 */
+  html {
+    color-scheme: dark;
+  }
+
+  /* 下拉与可点的东西给手型；禁用的不给——「能不能点」不该只靠颜色深浅分辨 */
+  select:not(:disabled),
+  summary,
+  label[for] {
+    cursor: pointer;
+  }
+  :disabled {
+    cursor: not-allowed;
   }
 
   body {

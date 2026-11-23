@@ -281,6 +281,7 @@ async function saveCharacterField(key: string, value: string): Promise<void> {
         variant="primary"
         :disabled="cast.busy"
         title="新建角色并绑定默认定妆图"
+        data-tour="cast-create"
         @click="openCreate()"
       >
         <Plus :size="10" />新建角色
@@ -318,7 +319,8 @@ async function saveCharacterField(key: string, value: string): Promise<void> {
 
     <div class="flex min-h-0 flex-1 gap-2 p-2">
       <!-- 左：角色列表 -->
-      <AppPanel title="角色" class="w-56 shrink-0">
+      <!-- `data-tour` 是新手引导圈按钮用的锚点（`features/tour/chapters.ts`），不参与样式与行为 -->
+      <AppPanel title="角色" class="w-56 shrink-0" data-tour="cast-list">
         <EmptyState
           v-if="cast.characters.length === 0"
           title="还没有角色"
@@ -351,7 +353,7 @@ async function saveCharacterField(key: string, value: string): Promise<void> {
 
       <!-- 中：形象树 + 角色表 -->
       <div class="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
-        <AppPanel title="形象" class="h-44 shrink-0">
+        <AppPanel title="形象" class="h-44 shrink-0" data-tour="cast-appearances">
           <template #actions>
             <input
               v-model="deriveName"
@@ -425,7 +427,12 @@ async function saveCharacterField(key: string, value: string): Promise<void> {
           </ul>
         </AppPanel>
 
-        <AppPanel title="Character Sheet 版本" class="min-h-0 flex-1" :scroll="false">
+        <AppPanel
+          title="Character Sheet 版本"
+          class="min-h-0 flex-1"
+          :scroll="false"
+          data-tour="cast-sheets"
+        >
           <template #actions>
             <span class="text-fg-4 text-2xs">新版本自动成为当前，旧版本永不覆盖</span>
             <AppButton

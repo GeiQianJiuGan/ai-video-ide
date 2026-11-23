@@ -25,8 +25,9 @@
  *      正等审的那条在这里跳过（它已经在底部那份可操作的卡里），`applied` 记录顺手画个落库收尾标。
  *   3. **正在写的那段话是一条临时气泡**（`live`）。它还没落库，所以不进 `turns`——
  *      历史只有一份真源；收尾时被落库的那条 assistant 记录顶掉。
- *   4. **工具足迹要看得见**。「它现在在查什么」是这一栏最容易变成黑盒的地方。失败的那一步
- *      标红**但不代表这一轮废了**：后端把错误回喂给模型，它常常自己换个做法再来。
+ *   4. **工具足迹要看得见**。「它现在在查什么」是这一栏最容易变成黑盒的地方。没成的那一步
+ *      **不是给用户看的报错**：后端把错误回喂给模型，它常常自己换个做法再来——所以用警示色
+ *      而不是红色，红色只留给真要用户动手的失败。长任务一轮上百步，只列最近几步 + 一个总数。
  *   5. **丢弃是本地动作**。没落库的东西不需要「取消落库」：直接从待审列表里拿掉
  *      （照 story 的老规矩，等价于把 op 改成 reject）。
  *   6. **失败长在自己那张卡上**。`apply` 回来的 `failed` 按 temp_id 贴回对应的提案卡，
@@ -44,13 +45,18 @@
  *      角色接上了没有」「参考图排上没排上」「哪个名字对不上」只剩这里能说了。只给一行
  *      「已落库 N 条」等于把降级藏起来（硬约束 4）——少接一个人不该让用户等到成片才发现。
  *  11. 完整创作与讨论共用发送入口，按目标分派到持久化任务或对话服务。
+ *  11.5 **一轮协作跑在后端的后台任务里，这一栏只是它的订阅者**（见 `stores/director.ts`）。
+ *      长任务要跑几十分钟：进度条说清「第几轮 / 攒了几条 / 用了多久」，足迹只留最近几步；
+ *      收起这一栏、刷新页面它都照跑，再打开接回去。**没做完不是失败**——转满轮数、被停下、
+ *      半路出错都记在那条 AI 消息上（`ended`），底下给一颗「继续」；问模型那一下瞬时失败
+ *      正在重试、事件流断了正在接回去，都只是一句状态说明，不是红色的错误面板。
  *  12. **那一趟的回执照原样摊开**。`stages` 每一步做了什么、被打断的那一步的四要素错误、
  *      参考图排了几张 / 为什么没排、超出上限的幕——跳过不是失败，但必须说出来。
  *      `halted` 也不是失败：前面几步落进库的数据一条都没回滚。
  *
  * 宽度由**调用方**给（停靠栏是拖出来的像素宽度，见 `DirectorDock.vue`）。
  */
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   Check,
@@ -59,6 +65,7 @@ import {
   Eraser,
   PanelRightClose,
   Paperclip,
+  Play,
   Send,
   Settings,
   Sparkles,
@@ -78,12 +85,13 @@ import {
   OP_LABEL,
   type DirectorApplyFail,
   type DirectorAttachment,
+  type DirectorEnded,
   type DirectorOp,
   type DirectorScope,
   type DirectorTurn,
 } from '@/shared/api/director'
 import type { ProductionMode } from '@/app/productionNavigation'
-import { useDirectorStore } from '@/stores/director'
+import { CONTINUE_PROMPT, useDirectorStore } from '@/stores/director'
 import CreationTaskCard from './CreationTaskCard.vue'
 import { resolveComposerGoal, canSubmitComposer, type ComposerGoal } from '@/app/creationGoal'
 const creationCard = ref<InstanceType<typeof CreationTaskCard> | null>(null)
@@ -324,6 +332,8 @@ const locked = computed(
     submitting.value ||
     director.attaching ||
     director.busy ||
+    director.starting ||
+    director.streaming ||
     director.autopiloting ||
     Boolean(creationCard.value?.working),
 )
@@ -436,6 +446,95 @@ watch(() => director.pending.length, follow)
 watch(() => director.messages.length, follow)
 watch(() => director.autopiloting, follow)
 watch(() => director.lastAutopilot, follow)
+watch(() => director.retrying, follow)
+watch(() => director.reconnecting, follow)
+
+/**
+ * 一轮跑了多久。**只在有一轮在跑时才走表**：长任务一跑几十分钟，没有一个在动的数字，
+ * 用户分不清它是在干活还是卡死了。
+ */
+const now = ref(Date.now())
+let clock = 0
+watch(
+  () => director.streaming,
+  (on) => {
+    window.clearInterval(clock)
+    now.value = Date.now()
+    if (on) clock = window.setInterval(() => (now.value = Date.now()), 1000)
+  },
+  { immediate: true },
+)
+onBeforeUnmount(() => window.clearInterval(clock))
+
+/** 秒数 → `3 分 07 秒`。不到一分钟只写秒。 */
+function span(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds))
+  return s < 60 ? `${s} 秒` : `${Math.floor(s / 60)} 分 ${String(s % 60).padStart(2, '0')} 秒`
+}
+
+/** 进度那一行：走到第几轮、攒了几条、用了多久。数都来自后端的事件，前端不估。 */
+const progress = computed(() => {
+  const run = director.run
+  if (!run) return ''
+  const parts: string[] = []
+  if (run.rounds) parts.push(`第 ${run.rounds} 轮${run.limit ? ` / 上限 ${run.limit}` : ''}`)
+  if (run.ops) parts.push(`已产出 ${run.ops} 条提案`)
+  const started = Date.parse(run.started_at)
+  if (Number.isFinite(started)) parts.push(`已用时 ${span((now.value - started) / 1000)}`)
+  return parts.join(' · ')
+})
+
+/** 一条 AI 记录是怎么收的尾。正常说完时后端不写这个键，回空串。 */
+function endedOf(turn: DirectorTurn): DirectorEnded | '' {
+  const raw = String((turn.content as { ended?: unknown }).ended ?? '')
+  return raw && raw !== 'done' ? (raw as DirectorEnded) : ''
+}
+
+/** 那一轮出错时记在记录上的四要素（`ended === 'error'` 才有）。坏数据回 null，不抛。 */
+function errorOf(turn: DirectorTurn): DirectorApplyFail['error'] | null {
+  const raw = (turn.content as { error?: unknown }).error
+  if (!raw || typeof raw !== 'object') return null
+  const err = raw as Partial<DirectorApplyFail['error']>
+  return {
+    code: String(err.code ?? ''),
+    title: String(err.title ?? '这一轮中断了'),
+    detail: String(err.detail ?? ''),
+    suggestions: Array.isArray(err.suggestions) ? err.suggestions.map(String) : [],
+  }
+}
+
+/**
+ * 「没做完」的那几种收尾在界面上各说一句。**只有 `error` 是失败**，其余只是停在半路——
+ * 所以它们是 AI 那条消息底下的一行小字，不是一块红色面板。
+ */
+const ENDED_NOTE: Record<string, string> = {
+  limit: '这一趟转满了轮数，还没做完——已经产出的都保留着。',
+  stall: '它连着几轮没推进，先停下了——已经产出的都保留着。',
+  json: '它连着几次把参数写坏了，先停下了——已经产出的都保留着。',
+  stopped: '这一轮是你停下的——停之前产出的都保留着。',
+  error: '这一轮半路中断了——中断之前产出的都保留着。',
+}
+
+/**
+ * 「继续」现在能不能点、为什么不能。空串 = 能点。
+ *
+ * 手上还有待审的提案时不让继续：没落库的东西下一轮的 AI 看不到（现状是它用读工具从库里
+ * 查的），接着做只会把同样的幕再提一遍，而这几条会被新的一轮顶出待审列表。
+ * 免确认模式下正常收尾的提案已经落库、不在这里；还留着的是**被停下 / 半路出错**那一轮
+ * 没落的几条，或者落库失败的——同样得先由用户决定要不要。
+ */
+const continueBlock = computed(() => {
+  if (locked.value) return '正忙着，等这一下做完'
+  if (director.hasPending)
+    return '先采用（或丢弃）下面这几条提案再继续：没落库的内容下一轮看不到，接着做会重复提一遍'
+  return ''
+})
+
+/** 接着上一轮没做完的往下做。发出去的是一条看得见的 user 消息（`CONTINUE_PROMPT`）。 */
+async function continueRun(): Promise<void> {
+  if (continueBlock.value) return
+  await director.send(props.pid, CONTINUE_PROMPT, props.scope, props.productionMode)
+}
 
 async function refreshCreationHistory() {
   await director.load(props.pid).catch(() => {})
@@ -464,8 +563,9 @@ async function send(): Promise<void> {
       }
       return
     }
-    draft.value = ''
-    await director.send(props.pid, text, props.scope, props.productionMode)
+    // 那一轮真的起来了才清空输入框：没起来（LLM 没配 / 已经有一轮在跑）时这句话得留着，
+    // 不该让用户再打一遍。起来之后它在后台跑，这里不等它讲完。
+    if (await director.send(props.pid, text, props.scope, props.productionMode)) draft.value = ''
   } finally {
     submitting.value = false
   }
@@ -543,25 +643,34 @@ function discardGroup(ops: DirectorOp[]): void {
       >
         退化模式
       </AppBadge>
+      <!--
+        那一轮跑在后端的后台任务里，不绑在这一页上：收起这一栏、换页、刷新，它都照跑。
+        长任务一跑几十分钟，这句话得一直挂着——不然用户会守着这一页不敢动。
+      -->
       <AppBadge
-        v-if="director.unsaved"
-        tone="warn"
-        title="这一轮被中途停下，下面这几条还没落成记录——刷新页面会丢，要留就先采用"
+        v-if="director.streaming"
+        tone="accent"
+        title="这一轮在后台运行：收起这一栏、换页面、刷新浏览器都不会打断它，回来接着看。要停点底下的「停」"
       >
-        未存记录
+        后台运行中
       </AppBadge>
       <AppButton
         v-if="director.turns.length"
         size="sm"
         variant="ghost"
-        title="清空对话与提案记录。已经落库的改动不受影响——那是库里的数据，不是聊天记录"
+        :disabled="director.streaming || director.starting"
+        :title="
+          director.streaming
+            ? '有一轮正在跑：先点底下的「停」，再清空'
+            : '清空对话与提案记录。已经落库的改动不受影响——那是库里的数据，不是聊天记录'
+        "
         @click="director.clear(pid).catch(() => {})"
       >
         <Eraser :size="10" />清空
       </AppButton>
       <!--
-        收起不是清空：会话、待审提案、正在流的那一轮都活在 store 里，
-        再打开还是刚才那一栏（`streaming` 甚至不会中断）。
+        收起不是清空：会话、待审提案都活在 store 里，正在跑的那一轮活在后端，
+        再打开还是刚才那一栏（那一轮不会中断）。
       -->
       <AppButton
         v-if="closable"
@@ -650,6 +759,42 @@ function discardGroup(ops: DirectorOp[]): void {
                 </span>
                 <span class="text-fg-4 shrink-0">{{ att.kind_label }} · {{ att.chars }} 字</span>
                 <AppBadge v-if="att.truncated" tone="warn">已截断</AppBadge>
+              </div>
+              <!--
+                这一轮没做完（转满轮数 / 空转 / 被停下 / 半路出错）。**记在记录上而不是内存里**：
+                后台那一轮可能在没人看的时候结束，刷新之后这句话与「继续」都得还在。
+                只有 `error` 是失败，才用红色并把四要素摊开；其余只是停在半路，一行小字。
+              -->
+              <div v-if="endedOf(turn)" class="mt-0.5 space-y-1">
+                <div
+                  v-if="errorOf(turn)"
+                  class="border-st-failed/40 bg-st-failed/5 border px-1.5 py-1 space-y-0.5"
+                >
+                  <p class="text-st-failed">{{ errorOf(turn)?.title }}</p>
+                  <p class="text-fg-2 break-words">{{ errorOf(turn)?.detail }}</p>
+                  <ul class="text-fg-3 space-y-px">
+                    <li v-for="s in errorOf(turn)?.suggestions ?? []" :key="s">· {{ s }}</li>
+                  </ul>
+                  <p class="text-fg-4 font-mono">{{ errorOf(turn)?.code }}</p>
+                </div>
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <span class="text-st-review min-w-0 flex-1">
+                    {{ ENDED_NOTE[endedOf(turn)] ?? '这一轮没做完。' }}
+                  </span>
+                  <AppButton
+                    v-if="director.unfinished?.id === turn.id && !director.streaming"
+                    size="sm"
+                    variant="primary"
+                    :disabled="Boolean(continueBlock)"
+                    :title="
+                      continueBlock ||
+                      '接着上一轮没做完的往下做：它会先用读工具看清库里已经有什么，已经有的不重复提'
+                    "
+                    @click="continueRun()"
+                  >
+                    <Play :size="10" />继续
+                  </AppButton>
+                </div>
               </div>
             </div>
 
@@ -767,11 +912,43 @@ function discardGroup(ops: DirectorOp[]): void {
             </p>
           </div>
           <!--
+            这一轮走到哪了。长任务一跑几十分钟：没有一个在动的数字，分不清它是在干活还是
+            卡死了。两句状态说明（正在重试 / 正在接回去）**都不是错误**——问模型那一下瞬时
+            失败后端会自己重试，事件流断了那一轮也在后端照跑，所以用警示色的一行字，
+            不占底下那块红色的错误面板。
+          -->
+          <div
+            v-if="director.streaming"
+            class="border-accent/30 bg-base-1 space-y-0.5 border px-2 py-1.5 text-2xs"
+            role="status"
+          >
+            <p class="text-fg-2">{{ progress || '这一轮刚开始…' }}</p>
+            <p v-if="director.retrying" class="text-st-review break-words">
+              {{ director.retrying.reason
+              }}<template v-if="director.retrying.wait"
+                >，{{ Math.ceil(director.retrying.wait) }} 秒后自动重试</template
+              >（第 {{ director.retrying.attempt }} / {{ director.retrying.of }} 次）。不用管它。
+            </p>
+            <p v-if="director.reconnecting" class="text-st-review">
+              和后端的连接断了，正在接回去——这一轮在后台照跑，一个字都不会丢。
+            </p>
+            <p class="text-fg-4">
+              它在后台运行：收起这一栏、换页面、刷新浏览器都不会打断，回来接着看。
+            </p>
+          </div>
+          <!--
             工具足迹：「它现在在查什么」是这一栏最容易变成黑盒的地方。
-            失败的那一步标红**但不代表这一轮废了**——后端把错误回喂给模型，它常常自己换个做法再来。
+            没成的那一步**不是给用户看的报错**——后端把错误回喂给模型，它常常自己换个做法再来，
+            所以是警示色不是红色。只列最近几步（长任务一轮上百步），全貌由那行总数交代。
           -->
           <div v-if="director.trace.length" class="border-line-1 bg-base-2 border px-2 py-1.5">
-            <p class="text-fg-4 mb-1 text-2xs">这一轮它动过的工具</p>
+            <p class="text-fg-4 mb-1 text-2xs">
+              这一轮已经走了 {{ director.steps.total }} 步<template v-if="director.steps.failed"
+                >，其中 {{ director.steps.failed }} 步没成、它自己换了做法</template
+              ><template v-if="director.steps.total > director.trace.length"
+                >（只列最近 {{ director.trace.length }} 步）</template
+              >
+            </p>
             <ul class="space-y-px">
               <li
                 v-for="(t, i) in director.trace"
@@ -782,24 +959,18 @@ function discardGroup(ops: DirectorOp[]): void {
                   :size="10"
                   class="mt-px shrink-0"
                   :class="
-                    t.running ? 'text-accent animate-pulse' : t.ok ? 'text-fg-4' : 'text-st-failed'
+                    t.running ? 'text-accent animate-pulse' : t.ok ? 'text-fg-4' : 'text-st-review'
                   "
                 />
-                <span class="font-mono" :class="t.ok ? 'text-fg-3' : 'text-st-failed'">
+                <span class="font-mono" :class="t.ok ? 'text-fg-3' : 'text-st-review'">
                   {{ t.name }}
                 </span>
                 <span v-if="t.running" class="text-fg-4">…</span>
-                <span v-else-if="!t.ok" class="text-st-failed min-w-0 break-words">
+                <span v-else-if="!t.ok" class="text-st-review min-w-0 break-words">
                   {{ t.error || '这一步没成' }}
                 </span>
               </li>
             </ul>
-            <p
-              v-if="director.trace.some((t) => !t.running && !t.ok)"
-              class="text-fg-4 mt-1 text-2xs"
-            >
-              有一步没成不代表这一轮废了——它会拿到错误再换个做法。
-            </p>
           </div>
           <!--
             一键全流程跑着。这一趟**不流式**（四步各自要先落库，后一步要用前一步真落进去的
@@ -1099,11 +1270,6 @@ function discardGroup(ops: DirectorOp[]): void {
           <!-- 四要素错误照原样显示。开流前失败与半路挂了走的是同一条 -->
           <ErrorPanel :error="director.lastError" @dismiss="director.clearError()" />
 
-          <!-- 停在半路 = 这一轮没落成记录。必须说出来，不能让用户刷新之后发现东西没了 -->
-          <p v-if="director.unsaved" class="text-st-review text-2xs">
-            这一轮被停在半路，上面这些还没落成记录——刷新页面会丢。要留就先采用。
-          </p>
-
           <!-- chip 只把话填进输入框，不直接发送：发出去之前用户还能改 -->
           <div v-if="quickActions.length && !locked" class="flex flex-wrap gap-1">
             <button
@@ -1236,10 +1402,11 @@ function discardGroup(ops: DirectorOp[]): void {
               <AppButton
                 v-if="director.streaming"
                 size="sm"
-                title="停下这一轮。已经收到的照旧有效，但这一轮不会落成记录"
-                @click="director.stop()"
+                :disabled="director.stopping"
+                title="停下这一轮。停不是失败：已经说过的话与攒出的提案会落成记录，刷新也不丢，之后还能点「继续」"
+                @click="director.stop(pid)"
               >
-                <Square :size="10" />停
+                <Square :size="10" />{{ director.stopping ? '正在停…' : '停' }}
               </AppButton>
               <AppButton
                 v-else

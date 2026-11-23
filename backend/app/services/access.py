@@ -13,6 +13,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from app.core.config import settings
 from app.core.errors import AppError, ErrorCode
@@ -68,6 +69,44 @@ class Principal:
 
 
 LOCAL = Principal("local", "本机", ["admin"], None)
+
+
+def profile(principal: Principal) -> dict[str, Any]:
+    """这一位访问者在这套部署上能做什么。**本机 IDE 与线上部署的差异只在这里说一次。**
+
+    这个项目起先只打算做成本机的桌面 IDE：界面默认「我就是这台机器的主人」——按后端机器上的
+    目录打开工程、浏览它的文件系统、改应用级设置。后来加了线上部署（访问 Key + 项目范围授权），
+    后端一条条接口都守住了，前端却不知道自己跑在哪种模式下：线上的非管理员一进来就是一串
+    403，页面上还摆着主机路径、「重启 Tauri」这些对他毫无意义的东西。
+
+    所以界面要问的不是「现在是哪种模式」（那样每一页都得自己推一遍「这种模式下能不能…」），
+    而是「**这件事我能不能做**」。`can` 里每一项与 `core/access_policy.py` 那张权限表是同一个
+    答案——前端照它决定画不画那个入口，后端那道门照旧在：
+
+      · `host_paths`  指定 / 浏览后端机器上的目录（按目录打开工程、自选工程位置、目录选择器、
+                      把包写到 / 读自那台机器上的路径、配置素材库位置）。只有管理员；
+      · `settings`    应用级设置、预设图、依赖体检、新手引导——都是「这台机器怎么用」，只有管理员；
+      · `create_project`  受限到几个项目的 Key 不能建新项目。
+
+    本机回环直连时访问者就是 `LOCAL`（管理员），于是 `can` 全为真——老的本机体验一个字不变。
+    """
+    admin = principal.allows("admin")
+    return {
+        "mode": "server" if server_mode() else "local",
+        "name": principal.name,
+        "admin": admin,
+        #: 这把 Key 被限定到哪几个项目；`None` = 不限。
+        "project_ids": principal.project_ids,
+        "can": {
+            "host_paths": admin,
+            "settings": admin,
+            "create_project": principal.project_ids is None and principal.allows("write"),
+            "write": principal.allows("write"),
+            "generate": principal.allows("generate"),
+            "delete": principal.allows("delete"),
+            "library": principal.allows("library"),
+        },
+    }
 
 
 class AccessStore:

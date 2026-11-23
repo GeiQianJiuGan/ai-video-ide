@@ -5,13 +5,24 @@ import { creationApi, type CreationGoal, type CreationTask } from '@/shared/api/
 import type { DirectorAttachment } from '@/shared/api/director'
 import { loadProductionMode, productionModeForRoute } from '@/app/productionNavigation'
 import { FRAME_ROLE_LABEL } from '@/shared/api/frames'
+import { ApiError } from '@/shared/api/client'
+import ErrorPanel from '@/shared/ui/ErrorPanel.vue'
 
 const props = defineProps<{ pid: string }>()
 const emit = defineEmits<{ applied: []; settled: [] }>()
 const route = useRoute()
 const task = ref<CreationTask | null>(null)
+/** 开始 / 暂停 / 恢复 / 采用没成时的那条错误。四要素原样显示——suggestions 就是「怎么修」。 */
+const failure = ref<ApiError | null>(null)
+/** 不是四要素错误时的兜底文字（极少见：连 `ApiError` 都不是的异常）。 */
 const error = ref('')
 const pollError = ref('')
+/**
+ * 轮询连着失败了几次。**一两次不算事**：长任务一跑几十分钟，中间网络抖一下、后端忙一下都
+ * 正常，每两秒闪一条红字只会让人以为任务坏了——它在后端照跑。连着几次都拉不到才说出来。
+ */
+let pollMisses = 0
+const POLL_MISSES_BEFORE_ALERT = 3
 let revision = 0
 const busy = ref(false)
 const working = computed(
@@ -45,6 +56,15 @@ function accept(row: CreationTask | null) {
     emit('applied')
   }
 }
+function clearFailure() {
+  failure.value = null
+  error.value = ''
+}
+/** 后端的失败一律是四要素：整条留着给 `ErrorPanel` 显示，别只剩一个标题。 */
+function fail(e: unknown) {
+  if (e instanceof ApiError) failure.value = e
+  else error.value = e instanceof Error ? e.message : String(e)
+}
 async function refresh() {
   if (polling || busy.value || !props.pid) return
   polling = true
@@ -54,10 +74,14 @@ async function refresh() {
     const out = await creationApi.latest(pid)
     if (!stopped && pid === props.pid && rev === revision) {
       accept(out)
+      pollMisses = 0
       pollError.value = ''
     }
   } catch (e) {
-    if (pid === props.pid) pollError.value = e instanceof Error ? e.message : String(e)
+    if (pid !== props.pid) return
+    pollMisses += 1
+    if (pollMisses >= POLL_MISSES_BEFORE_ALERT)
+      pollError.value = `拉不到任务进度（${e instanceof Error ? e.message : String(e)}）。任务在后端照常进行，连上之后这里会自己跟上。`
   } finally {
     polling = false
   }
@@ -70,7 +94,7 @@ async function start(
   if (working.value) return false
   revision++
   busy.value = true
-  error.value = ''
+  clearFailure()
   const pid = props.pid
   try {
     const explicit = route.query.production
@@ -81,8 +105,7 @@ async function start(
     if (pid === props.pid) accept(out)
     return true
   } catch (e) {
-    error.value =
-      e instanceof Error ? e.message + ('detail' in e ? `：${e.detail}` : '') : String(e)
+    fail(e)
     return false
   } finally {
     busy.value = false
@@ -92,13 +115,13 @@ async function control(action: 'pause' | 'resume' | 'apply' | 'discard') {
   if (!task.value || busy.value) return
   revision++
   busy.value = true
-  error.value = ''
+  clearFailure()
   const pid = props.pid
   try {
     const out = await creationApi.control(pid, task.value.id, action)
     if (pid === props.pid) accept(out)
   } catch (e) {
-    error.value = e instanceof Error ? e.message : String(e)
+    fail(e)
   } finally {
     busy.value = false
   }
@@ -108,7 +131,8 @@ watch(
   () => {
     revision++
     task.value = null
-    error.value = ''
+    clearFailure()
+    pollMisses = 0
     pollError.value = ''
     void refresh()
   },
@@ -126,11 +150,14 @@ defineExpose({ start, working })
 
 <template>
   <section
-    v-if="task || error || pollError"
+    v-if="task || failure || error || pollError"
     class="border-line-1 bg-base-2 mx-2 my-2 max-h-[45%] shrink-0 overflow-auto rounded border p-2 text-xs"
     aria-label="创作任务"
   >
-    <p v-if="error || pollError" role="alert" class="text-st-failed">{{ error || pollError }}</p>
+    <ErrorPanel :error="failure" class="mb-1" @dismiss="failure = null" />
+    <p v-if="error" role="alert" class="text-st-failed">{{ error }}</p>
+    <!-- 进度一时拉不到不是任务失败（它在后端照跑），所以是警示色的一句话，不是红字 -->
+    <p v-else-if="pollError" role="status" class="text-st-review">{{ pollError }}</p>
     <template v-if="task">
       <div class="flex items-center justify-between gap-2">
         <strong>{{ task.state.goal === 'screenplay' ? '完整剧本' : '完整分镜' }}</strong

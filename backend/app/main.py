@@ -84,8 +84,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
     yield
     from app.services.creation import creation
+    from app.services.director_runs import director_runs
 
     await creation.shutdown()
+    # 协作栏在途的那一轮：停下并把已经产出的落成记录（库在下面那一步才关）。
+    await director_runs.shutdown()
     # 关闭所有工程库：SQLite WAL 需要正常 dispose 才会把 -wal 合并回主文件
     await projects.close_all()
     await global_registry.close()

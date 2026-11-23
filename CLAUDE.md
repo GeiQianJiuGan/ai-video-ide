@@ -37,7 +37,8 @@ AI Video Studio（`aivs`）：桌面端优先的 AI 原生长视频制作工作�
   「工程路由」这一轮（`services/route.py` 一份口径 + `comfy_workflow` 提成一等适配器）——
   26 个 service（cast / world / assets / workflows / story / context / generation / timeline /
   overview / projects / library / adopt / fsbrowse / appsettings / frames / sequence / director /
-  packages / ingest / dub / refine / audio / images / describe / onboarding / **route**；`base` /
+  packages / ingest / dub / refine / audio / images / describe / onboarding / **route**，后来又添了
+  协作栏的后台运行 `director_runs`；`base` /
   `params` / `global_registry` 是公共件不算）+ 25 个 router（含 `/ws`）。完整测试以
   `cd backend && python -m pytest -q` 的当次结果为准；没跑过 `fetch_ffmpeg.py` 的机器上
   会多 1 skipped：「用的是内置那份」那条正向断言。
@@ -176,6 +177,19 @@ sidecar → 后端只监听 `127.0.0.1`，`port=0` 时由 OS 分配 → 把 `{ho
 token}` 写进 `.runtime/endpoint.json` → 壳校验后用 `window.__AIVS_ENDPOINT__` 注入前端。
 开发期没有壳：前端走 Vite 代理打到固定端口 8765（`shared/api/endpoint.ts` 的同源回退），
 `require_handshake` 默认关；开着时所有 `/api` 请求要带 `X-AIVS-Token`（WS 用 `?token=`）。
+
+**本机 IDE 与线上部署的差异只在一处说**（`services/access.py::profile` →
+`GET /integration/capabilities` 的 `profile`，前端 `stores/session.ts`）：项目起先只做本机桌面 IDE，
+界面默认「我就是这台机器的主人」；加了线上部署（访问 Key + 项目范围）之后后端每条接口都守住了，
+前端却不知道自己在哪种模式下。**界面问「这件事能不能做」（`session.can.*`），不问「现在是哪种模式」**：
+`host_paths`（按目录打开 / 自选位置 / 目录选择器 / 导入导出包）、`settings`（设置页、预设页、依赖体检、
+演示项目）、`create_project` 与权限表（`core/access_policy.py`）是同一个答案。不能碰主机路径的访问者，
+项目列表读 `GET /projects`（按 id、不带目录）并用 `proj.openById()` 进，不调 `recent` / `open(dir)`。
+**「后端在不在」与「这台机器装了什么」分开问**（`stores/system.ts`）：依赖体检是管理员的接口，
+受限访问者不去问——以前两个请求包在一个 try 里，那条 403 会连带把「后端在线」也判成离线，
+项目页上「打开」是灰的，他一个项目都进不去。新手引导对每一位访问者都在，只是按 `can` 筛章节。
+`AccessGate` 先 `session.load()` 再放页面进来；读不到就当本机（全为真），本机体验一个字不变。
+这只是「别摆一个点了必 403 的入口」，安全边界仍在后端。
 
 **后端分层**：`api/*.py` 只做 Pydantic body + 转调（刻意极薄）→ `services/*.py` 是业务，每个
 模块导出一个单例（`generation = GenerationService()`）→ `persistence/` 是 ORM。公共件集中在
@@ -489,9 +503,50 @@ kind / priority / included / reason / **media**（`image` / `video` / `audio`，
   ——拆一部一百多幕的长剧本本来就要上百轮，定死在十几会把它拦在半路。真正拦「转不动的死循环」
   的是**连续空转检测**（`agent.STALL_LIMIT = 6`：连着几轮一次成功的工具调用都没有就提前收尾，
   另有连续 JSON 参数损坏的 3 轮熔断），而不是那个天花板。转满轮数 / 空转收尾时都**先把提案落成
-  `DirectorTurn` 记录再报错**，已产出的提案照旧可审阅。不支持 function calling 的端（Ollama）
+  `DirectorTurn` 记录**，已产出的提案照旧可审阅——而且**这不是报错**（见下面「长任务」那条）。
+  不支持 function calling 的端（Ollama）
   退化成一次性 `complete_json()`，提案形状完全一样。会话与提案存 `DirectorTurn`（只增不改），
   审阅到一半刷新页面不丢。
+  - **长任务：一轮协作是后台任务，不绑在哪一条连接上**（`services/director_runs.py` +
+    `ai/llm/retry.py` + `ai/director/context.py`，前端 `stores/director.ts::follow`）。拆一部长
+    剧本要跑几十分钟、往返上百轮，而刷新页面、网络抖一下、限流、对话越攒越长都是常事。
+    七条不许绕的：
+    - **起一轮与看一轮是两件事**：`POST /director/runs` 立刻返回 `{run, turn}`，那一轮跑在
+      `asyncio` 后台任务里；`GET /director/runs/{id}/events?after=N` 只是订阅（SSE，每帧带
+      `id:` 序号，安静 15 秒发一行 `: ping` 注释），断了带着最后收到的序号回来续看；
+      `POST …/stop` 才是停。**订阅必须是 GET**：访问中间件给每个改写类请求整程持着工程级
+      的锁（`core/access_middleware.py`），一条开几十分钟的 POST 流会把这个工程上所有别的
+      改动都挡在后面。`POST /director/chat/stream` 留作兼容路径（起一轮 + 跟到底，
+      **那条连接断了就停下那一轮**）。
+    - **一个工程同一时间只跑一轮**（`director_runs.require_idle`，`CONFLICT` 四要素）。
+      `GET /director` 的 `run` 块说「现在有没有一轮在跑、走到哪了」，前端据此**接回去**：
+      协作栏开着时由面板 `load()`，收着时由常驻的 `DirectorDock` 问一次——不然刷新之后
+      标题栏那个运行标识亮不起来，免确认落完库页面也不会重拉。
+    - **没做完不是失败**：转满轮数 / 连续空转 / 参数连续损坏 / 被用户停下都是 `done`
+      （`ended` = `limit` / `stall` / `json` / `stopped`），只有真出错才是 `error`。
+      以前转满轮数是一条红色的 `LLM_INVALID_OUTPUT`，而那几十条提案明明都在。
+      **怎么收的尾写进那条 assistant 记录**（`content.ended`，正常说完不写这个键；出错再带
+      `content.error` 四要素）——后台那一轮可能在没人看的时候结束，「继续」那颗按钮与出错
+      原因都得从历史里画出来（`stores/director.ts::unfinished`），不能只活在内存里。
+      对话里已经画了那条错误，底下的 `ErrorPanel` 就不再报第二遍。
+    - **停不是失败，而且会落记录**：`stop()` 取消任务，`_drive()` 接住 `CancelledError` 把
+      已经说过的话与攒出的提案落成记录再收尾（以前点「停」什么都不落）。**免确认模式开着
+      也不在这里落库**——喊停的意思就是别再往下写。关工程 / 清空记录 / 应用退出都先停下
+      在途的那一轮（库这时还开着）。收尾那几步开始之后不再接受取消（`Run.finalizing`）。
+    - **瞬时失败按轮退避重试**（`retry.plan()`：429 / 5xx / 半路断线 / 空流照 `BACKOFF` 试，
+      超时只再试一次，第一轮就连不上不试，401 / 404 这类配置错误一次都不试）。分类**看
+      `protocols.py` 在 `related_ids` 里打的标**（`kind` / `status` / `retry_after`），不看标题
+      里的字。重试期间吐 `retry` 事件——界面是一句「在等什么」，不是错误面板；`discard`
+      是失败那次已经写出去的字数，接收方要从正在写的那段话末尾拿掉。创作任务的 `ask()`
+      用同一份 `retry.call()`，**瞬时失败不占修复次数**，配置错误立刻停下不再连问三遍。
+    - **上下文按整轮折**（`context.Window`，预算是设置项 `director.context_chars`，默认
+      64000 字符）：超了就把最旧的几轮折成一份确定性的进度摘要、**并进开场那句 user 消息**
+      （不另插消息——三家协议对连续同角色消息的处理各不相同），最近两轮原样保留。
+      一轮 = 一条带 `tool_calls` 的 assistant + 它的全部 tool 结果，**绝不拆开折**（拆开必 400）。
+      模型端仍报超长时预算自动减半再试，收到底了才报「对话超出了上下文」。完整的
+      `messages` 一直留在循环手里，折叠只发生在发出去的那份副本上。
+    - **回喂给模型的往期对话必须以 user 起头**（`_llm_history` 丢掉打头的 assistant）：
+      截「最近 N 条」时可能正好从一句 AI 的话开始切，Anthropic / Gemini 遇到它直接 400。
   - **分步写剧本工作流**（`read_screenplay` / `update_screenplay` + 镜头 `description` +
     `read_skill`）：第一步维护一份 AI 攒出来的剧本 MD（`Story.screenplay_md`，迁移 `0023`——
     与用户原文 `raw_text` 是两件事：那是源头、绝不覆盖，这是拆幕拆镜头的底本，「类似一份会随
@@ -611,9 +666,9 @@ kind / priority / included / reason / **media**（`image` / `video` / `audio`，
     **新建 / 打开工程都不许把应用级默认物化进那三列**（`projects.create` 建空、`projects.open`
     只把工程自己那一列抄进两个角色列）：物化过一次，这个工程从此再也跟不上设置页。
     账单侧 `params.resolve_rows` 因此在预设那一格多一级 `level="app"`——**账单不能比事实少一级**，
-    不然界面说「没选预设」而按下生成却成功了。这四格默认的入口在**「预设 Workflow」页**每一行
-    的按钮上（出画面那一栏三颗 / 出图那一栏一颗；设置页的预设清单里是同一组按钮，
-    前端共用 `shared/lib/presets.ts` 那张角色表），缺预设的四要素错误也点名到角色。
+    不然界面说「没选预设」而按下生成却成功了。应用级默认的入口是**「预设 Workflow」页顶上
+    那张「默认预设」表**（设置页里是同一个组件 `shared/ui/PresetDefaults.vue`，见下面
+    `PURPOSES` 那段），缺预设的四要素错误也点名到那一行。
     **应用级那两级本身下沉在 `providers/presets.py::app_default(role)`**（不在服务层）：
     适配层的三处只读路径（`comfy_preset.probe()` 那颗「测试连接」/ `ref_capacity()` /
     `submit()` 没有冻结预设名时的兜底）与 `refine.preset_of()` 的最后一级也要问同一个问题，
@@ -621,8 +676,14 @@ kind / priority / included / reason / **media**（`image` / `video` / `audio`，
     只剩「把能力名折成角色名」这一件事。以前那几处只读共用那一格，于是**只按角色配了默认、
     共用那格留空的机器上**，「测试连接」会说「还没有选默认预设」（谎报，硬约束 4），
     兜底也落不到用户真正选的那份图上。角色那几张表（`PRESET_ROLES` / `ROLE_SETTING` /
-    `ROLE_LABEL` / `ROLE_ACTION` / `ROLE_REQUIRED`）同在那一处，**建议里让用户去按哪颗按钮
-    一律引 `ROLE_ACTION`**：说成别的字，用户在页面上就找不到那颗按钮。
+    `ROLE_LABEL` / `ROLE_ACTION` / `ROLE_REQUIRED`）同在那一处，**建议里让用户去哪一行选
+    一律引 `ROLE_ACTION`**（「默认预设」表上那一行的名字）：说成别的字，用户在页面上就找不到它。
+    **界面上设应用级默认预设只有一个入口**：`presets.PURPOSES` / `purposes()` 那张
+    「用途 → 用哪一份图」的表（`GET /settings/presets` 的 `purposes`，前端
+    `shared/ui/PresetDefaults.vue`，「预设 Workflow」页与设置页共用）。每种用途一行、一个下拉，
+    衔接与转场 / 二次处理留空沿用普通镜头；六个预设键在 `FieldSpec` 上标了
+    `managed="presets"`，设置页不再把它们画成手填文本框。**解析顺序一个字没改**——
+    旧的 `video.r2v_preset` 照旧排在前面，表上如实显示，在「普通镜头」那一行重选时清掉它。
     「测试连接」因此**按角色各答一句**（`preset` / `preset_ready` 是普通镜头那一格，
     `preset_flf` / `preset_flf_ready` 是首尾帧那一格，不可用要点名缺哪个入口），
     只有三格全空才说「还没有选默认预设」。
@@ -746,9 +807,43 @@ kind / priority / included / reason / **media**（`image` / `video` / `audio`，
   撑起来，冻结的是 id。
 
 **新手引导与演示工程**（`services/onboarding.py` + `api/onboarding.py` + `core/pngdraw.py`，
-前端 `features/onboarding/`）：第一次打开应用的人面前不该只有「新建 / 打开」两个按钮，
-所以有一份能立刻点开看的演示工程 + 一个五步向导（这是什么 → 演示工程 → 连上生成服务 →
-绑定预设或 API → 功能巡览）。六条不许绕的：
+前端 `features/tour/` + `stores/tour.ts` + `features/onboarding/DemoProjectDialog.vue`）：
+第一次打开应用的人面前不该只有「新建 / 打开」两个按钮，所以有一份能立刻点开看的演示工程 +
+一套**把真实按钮圈出来、一步步带着点**的引导（认识界面 → 进一个项目 → 备角色与场景 →
+写剧本拆镜头 → 分镜板 → 生成画面 → 拼成片 → 接上生成服务）。它取代了原来那个五步的大弹窗
+向导：弹窗把话都讲对了，可它挡在界面前面讲——关掉之后，人面前还是那个不知道该点哪的界面。
+不许绕的几条，先说引导：
+
+- **圈的是真按钮**：步骤表在 `features/tour/chapters.ts`（引导的文案只有这一份），`target` 是
+  模板里 `data-tour="…"` 的值，不是坐标也不是选择器。`__tests__/chapters.test.ts` 逐条对账：
+  步骤引用的锚点必须真的写在某个模板里、`route` / `go` 必须是真路由、要站在项目里才看得到的
+  东西所在的那一节必须标 `needsProject`。**页面改版挪了按钮，把 `data-tour` 跟着挪过去**；
+  加一步 = 表里加一条 + 模板里加一个锚点。
+- **三层分工**：讲什么在 `chapters.ts`；走到哪在 `stores/tour.ts`（不碰路由与 DOM，所以走位的
+  规矩能单测）；画圈 / 跳页 / 让位在 `TourOverlay.vue`（挂在 `WorkbenchLayout`，引导开着时每帧
+  量一次目标；算术在 `geometry.ts`，纯函数）。暗场是**一个** evenodd 的 SVG path：既压暗别处
+  又挡住别处的点击，圈里天然点得穿，所以「圈住的地方能不能点」不用另算一遍矩形。
+- **不替用户做有后果的事**：圈住的地方默认点不动，步骤标了 `interactive` / `go` 才放行；
+  会真的入队生成、真的导出的按钮一律只讲不放行。写了 `go` 的是「点圈住的导航」，走到那一页
+  自动进下一步——按「下一步」也行（下一步自己会跳过去），所以永远不会卡住。
+- **该让就让**：有弹窗开着整层让位（从圈住的按钮点开的「新建角色」自己会把话讲清楚）；
+  人自己走开了不追，收成右下角一个小条（暂停），点「继续」才跳回那一步所在的页面；
+  Esc 是暂停不是退出。**圈不出来不装没事**（硬约束 4）：等 1.5 秒还找不到目标，说明卡摆到
+  屏幕中间并写明原因，「下一步」照样能按——引导不会把人困在一块按不动的暗场后面。
+- **按「这位访问者能做什么」筛**（`session.can`，见上面「本机 IDE 与线上部署」那段）：
+  「接上生成服务」那一节与 AI 导演那两步只给管得了这台机器的人看，「先进一个项目」只列他
+  真的走得通的路（演示项目 / 新建 / 从列表打开）。标了 `needsProject` 的章节在没有打开的
+  项目时先摆这一步，项目一打开自动让位。
+- **状态记在两处，各管各的**：走到哪一节哪一步记在这台浏览器里（localStorage `aivs-tour`）——
+  引导教的是「这个人」，线上的受限访问者也读不了后端那份；**要不要自动弹**，管得了这台机器的
+  人仍然认后端的 `onboarding.json`（`first_run` 且没走完也没跳过；退出写 `skipped`、走完写
+  `completed`，接口没变），别的访问者认本地的 `seen`。入口三处：标题栏的「引导」（落在目录上，
+  对每一位访问者都在）、设置页（直接从讲那一页的那一节开始）、命令面板（从头走一遍）。
+- **旧向导不再挂载**：`OnboardingWizard.vue` 与 `steps/` 还留在仓库里但没有任何引用，
+  `stores/onboarding.ts` 里 `open` / `steps` / `setStep` 那一组只为让它们编译得过；后端状态里的
+  `step` / `steps` 是它留下的字段，引导不读也不写。删这几个文件时把那一组与这句话一起删。
+
+再说状态文件与演示工程：
 
 - **状态是应用级的**：落 `settings.runtime_dir / "onboarding.json"`（与 `recent.json` /
   `library.json` / `settings.json` 同级），坏 JSON 照 `appsettings._read()` 退回默认并留日志。
@@ -759,6 +854,7 @@ kind / priority / included / reason / **media**（`image` / `video` / `audio`，
   `_seed()` 自己一行 ORM 都不碰——所以**不新增表、不新增迁移、`schema_version` 不动**。
 - **先账单再动手**（照 `services/adopt.py` / `services/packages.py`）：`POST /onboarding/demo/plan`
   一个字节都不写；目录里已经有工程时 `action="open"`，点下去只打开、不重建、不覆盖。
+  界面是项目页上的「演示项目」弹窗（`DemoProjectDialog.vue`）：一开先出账单，点了才落地。
   陌生 `project.db` 由 `projects.create()` 现成的 `CONFLICT` 挡住，这里不另写一份。
 - **演示工程里刻意没有任何 `GenerationVersion`**：版本轨与时间线是空的，`warnings` 与界面都
   写明「配好生成服务后从这里做出第一段画面」。一个看着能播其实是假的演示比空版本轨更糟。
@@ -767,12 +863,8 @@ kind / priority / included / reason / **media**（`image` / `video` / `audio`，
   `scripts/make_icons.py`——打包机不必装 Pillow），**不画文字**（字形超出范围）：
   「这是谁」由那句 `description` 说清楚，而描述才是模型真正看得到的东西，所以每张占位图都
   写了描述，播完 `GET /assets/undescribed` 必须是空的。
-- **向导不进 `app/features.ts`**：它是覆盖层不是页面，登记进注册表会让它出现在导航与它自己的
-  巡览列表里（自我指涉）。它挂在 `WorkbenchLayout` 里与 `CommandPalette` 同级常驻，重开入口
-  三处：设置页顶部、命令面板、起始页最近列表为空时（后者直接落在演示工程那一步）。
-  巡览那一步的文案**一个字都不在前端写**，全部来自 `features.ts` 的
-  `purpose` / `outcome` / `requires`，所以以后加功能会自动出现在巡览里。
-  **启动时不播种**：启动不该悄悄往用户文档目录写东西，播种是向导里那一下点击。
+- **引导不进 `app/features.ts`**：它是覆盖层不是页面，登记进注册表会让它出现在导航里。
+  **启动时不播种**：启动不该悄悄往用户文档目录写东西，播种是「演示项目」弹窗里那一下点击。
 
 
 ## 代码约定
@@ -832,6 +924,11 @@ kind / priority / included / reason / **media**（`image` / `video` / `audio`，
 - **LLM 一律 monkeypatch 掉**（`tests/test_director_agent.py::use_fake_llm` 是范本：改
   `settings.llm_provider` / `llm_model` / `llm_base_url` 再换掉 `llm.complete_tools`）——
   测的是提案不落库、apply 只落未 reject 的这些边界，不是某个模型的脾气。
+  **后台那一轮的用例**（`tests/test_director_runs.py`）用 `use_gated_llm` 把某一轮卡在一个
+  `asyncio.Event` 上模拟「模型正在想」，测试线程用 `client.portal.call(gate.set)` 放行
+  （任务跑在 TestClient 的事件循环里）；TestClient 等流收尾才返回，所以「读到一半断开」
+  得直接在那个事件循环里关生成器。**重试的退避在测试里是 0 秒**（`conftest.py` 把
+  `retry.BACKOFF` / `RETRY_AFTER_CAP` 换掉）——测的是「重试了几次、之后怎么样」，不是秒表。
 - **路径越界要用 `%2e%2e` 测**：httpx 会在发请求前折叠掉字面的 `..`，守卫根本轮不到执行。
   越界与其它 `VALIDATION_ERROR` 的状态码是 **422**（映射表在 `app/core/errors.py::_STATUS`）。
 - 导出相关测试查 `GET /export/command` 的参数计划（只有 `{path, command, clips}`，没有 `args`），

@@ -4,6 +4,7 @@ import { defineStore } from 'pinia'
 import { ref, shallowRef } from 'vue'
 import { ApiError, api } from '@/shared/api/client'
 import { EventClient, type BusEvent, type ConnState } from '@/shared/api/ws'
+import { useSessionStore } from './session'
 
 export interface Health {
   status: string
@@ -28,13 +29,31 @@ export const useSystemStore = defineStore('system', () => {
 
   let client: EventClient | null = null
 
+  /**
+   * 「后端在不在」与「这台机器装了什么」是两件事，分开问、分开判。
+   *
+   * 以前两个请求包在同一个 try 里：依赖体检在权限表里是管理员的，线上部署里的受限访问者
+   * 一问就是 403，连带把刚拿到的 `health` 也清掉——于是整个界面以为后端离线，项目页上
+   * 「打开」是灰的，他一个项目都进不去。现在体检失败只清体检，而且看不了的人干脆不去问
+   * （`session.can.settings`，同一份权限口径）。
+   */
   async function refresh(): Promise<void> {
     try {
       health.value = await api.get<Health>('/health')
-      deps.value = await api.get<DepStatus[]>('/system/deps')
       lastError.value = null
     } catch (err) {
       health.value = null
+      lastError.value = err instanceof ApiError ? err : null
+      return
+    }
+    if (!useSessionStore().can.settings) {
+      deps.value = []
+      return
+    }
+    try {
+      deps.value = await api.get<DepStatus[]>('/system/deps')
+    } catch (err) {
+      deps.value = []
       lastError.value = err instanceof ApiError ? err : null
     }
   }

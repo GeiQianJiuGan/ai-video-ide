@@ -174,6 +174,16 @@ def _snippet(resp: httpx.Response) -> str:
         return "（响应体读不出来）"
 
 
+def _retry_after(resp: httpx.Response) -> float | None:
+    """`Retry-After` 头里的秒数。只认数字那一种写法（HTTP 日期那种极少见，认不出就当没给）。"""
+    raw = str(resp.headers.get("retry-after") or "").strip()
+    try:
+        seconds = float(raw)
+    except ValueError:
+        return None
+    return seconds if seconds >= 0 else None
+
+
 def _dig(data: Any, *path: Any) -> Any:
     """按路径取值，取不到就说清是在哪一步断的——「响应格式不认识」得能排查。"""
     cur = data
@@ -469,7 +479,7 @@ class LlmProtocol:
                     "重试一次；持续如此就在设置页换一个协议 / 换一个端",
                     MANUAL_WAY_OUT,
                 ],
-                {"url": url, "provider": self.name},
+                {"url": url, "provider": self.name, "kind": "empty_stream"},
             )
 
     def _timeout_error(self, url: str, limit: httpx.Timeout, exc: Exception) -> AppError:
@@ -484,10 +494,14 @@ class LlmProtocol:
                 "本地模型（Ollama / LM Studio）第一次加载权重很慢，等它加载完再重试通常就过了",
                 MANUAL_WAY_OUT,
             ],
-            {"url": url, "provider": self.name, "timeout": limit.read},
+            {"url": url, "provider": self.name, "timeout": limit.read, "kind": "timeout"},
         )
 
     def _connect_error(self, url: str, exc: Exception) -> AppError:
+        #: `kind` 是给 `ai/llm/retry.py` 看的：`connect` = 一开始就没连上（多半是地址写错，
+        #: 原样再试没有意义）；`dropped` = 连上之后半路断了（对面掐线 / 分块读到一半），
+        #: 那是瞬时的。两种给用户看的话一样，下一步由调用方决定。
+        kind = "connect" if isinstance(exc, httpx.ConnectError) else "dropped"
         return AppError(
             ErrorCode.LLM_UNAVAILABLE,
             "LLM 服务连不上",
@@ -497,7 +511,7 @@ class LlmProtocol:
                 f"{self.label} 的默认地址是 {self.default_base_url}——留空即用它",
                 MANUAL_WAY_OUT,
             ],
-            {"url": url, "provider": self.name},
+            {"url": url, "provider": self.name, "kind": kind},
         )
 
     def _http_error(self, resp: httpx.Response, url: str) -> AppError:
@@ -518,12 +532,17 @@ class LlmProtocol:
             tips = ["超出了服务端的速率或额度限制，稍后重试", "或换一个模型 / 换一个端"]
         else:
             tips = ["把下面的原始报错和服务端日志对着看", "确认模型名在这个端上存在"]
+        ids: dict[str, Any] = {"url": url, "status": code, "provider": self.name, "kind": "http"}
+        #: 限流时对面常常直接说「过多久再来」。带上它，重试那一层就不用瞎猜等多久。
+        after = _retry_after(resp)
+        if after is not None:
+            ids["retry_after"] = after
         return AppError(
             ErrorCode.LLM_UNAVAILABLE,
             f"LLM 服务拒绝了这次请求（HTTP {code}）",
             f"{url}：{_snippet(resp)}",
             [*tips, MANUAL_WAY_OUT],
-            {"url": url, "status": code, "provider": self.name},
+            ids,
         )
 
 
@@ -856,7 +875,11 @@ class Anthropic(LlmProtocol):
                     "Anthropic 在生成途中报错",
                     f"{info.get('type') or '未给出类型'}：{info.get('message') or chunk}",
                     ["重试一次（overloaded 多半是临时的）", "或换一个模型", MANUAL_WAY_OUT],
-                    {"provider": self.name},
+                    {
+                        "provider": self.name,
+                        "kind": "midstream",
+                        "error_type": str(info.get("type") or ""),
+                    },
                 )
             index = chunk.get("index")
             index = index if isinstance(index, int) else 0

@@ -138,6 +138,9 @@
 | POST | `/api/v1/projects/{pid}/director/autopilot` | admin | Autopilot |
 | POST | `/api/v1/projects/{pid}/director/chat` | admin | Chat |
 | POST | `/api/v1/projects/{pid}/director/chat/stream` | admin | Chat Stream |
+| POST | `/api/v1/projects/{pid}/director/runs` | admin | Start Run |
+| GET | `/api/v1/projects/{pid}/director/runs/{rid}/events` | admin | Run Events |
+| POST | `/api/v1/projects/{pid}/director/runs/{rid}/stop` | admin | Stop Run |
 | POST | `/api/v1/projects/{pid}/director/tasks` | admin | Start Creation |
 | GET | `/api/v1/projects/{pid}/director/tasks/latest` | admin | Latest Creation |
 | GET | `/api/v1/projects/{pid}/director/tasks/{rid}` | admin | Get Creation |

@@ -460,6 +460,10 @@ class ProjectService:
         from app.services.creation import creation
 
         await creation.stop_project(pid)
+        # 协作栏那一轮后台任务也先停下：它收尾要往这个库里落记录，得趁库还开着。
+        from app.services.director_runs import director_runs
+
+        await director_runs.stop_project(pid)
         self._open.pop(pid, None)
         await proj.db.close()
         log.info("project.closed", id=pid)

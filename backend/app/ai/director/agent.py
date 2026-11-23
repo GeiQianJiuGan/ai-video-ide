@@ -15,18 +15,29 @@
   4. **流式与不流式共用同一个循环。** 只有 `collaborate()` 一份实现，它是个事件流；
      `propose()` 只是把事件收干、把最后那条 `result` 拿出来。多轮工具调用的循环、
      工具失败怎么回喂、提案怎么攒——这些绝不能有第二份，两份必然分叉。
+  5. **长任务不该死在一次抖动上。** 上百轮往返里总会撞上一次限流 / 网关 502 / 半路断线：
+     问模型那一下瞬时失败时**按轮退避重试**（`ai/llm/retry.py` 定「再试吗、等多久」），
+     用尽了才往外抛。重试期间往外吐 `retry` 事件——界面得说清「在等什么」，而不是静静卡住。
+  6. **长任务不该死在上下文超长上。** 每一轮发给模型的是 `context.Window.view()` 给的那份：
+     超了预算就把最旧的几轮折成一份进度摘要（并进开场那句 user 消息），最近两轮原样保留。
+     模型端仍然报超长时预算自动减半再试。完整的 `messages` 一直留在这个循环手里，
+     折叠只发生在发出去的那份副本上。
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import AsyncIterator
 from typing import Any
 
 from app.ai import prompts
+from app.ai.director import context
 from app.ai.director.tools import TOOLS, WRITE_TOOLS, run_read, to_op, tool_specs
 from app.ai.llm import client as llm
+from app.ai.llm import protocols, retry
 from app.core.config import settings
+from app.core.errors import AppError, ErrorCode
 from app.core.logging import get_logger
 
 log = get_logger("director")
@@ -47,6 +58,16 @@ STALL_LIMIT = 6
 def max_rounds() -> int:
     """这一轮协作最多和模型往返几次。来自应用级设置，夹在 [1, 400] 之间防误配。"""
     return max(1, min(400, int(settings.director_max_rounds)))
+
+
+def context_budget() -> int:
+    """一轮往返发给模型的对话最多多少字符（`context.Window` 的预算）。
+
+    来自应用级设置 `director.context_chars`，夹在 `context.MIN_BUDGET` ~ `MAX_BUDGET` 之间。
+    它只是起点：模型端报「上下文超长」时循环会自动减半再试，所以配大了不会让长任务断掉，
+    只会多花一次被拒的请求。
+    """
+    return max(context.MIN_BUDGET, min(context.MAX_BUDGET, int(settings.director_context_chars)))
 
 
 #: 角色与规则那一段是**可配的**（设置页「AI 提示词」→「AI 导演」），内置默认在
@@ -128,7 +149,7 @@ async def propose(
     scope: str = "flow",
     production_mode: str | None = None,
 ) -> dict[str, Any]:
-    """跑一轮协作，**不落库**。返回 `{reply, ops, rounds, over_limit, degraded}`。
+    """跑一轮协作，**不落库**。返回 `{reply, ops, rounds, over_limit, ended, degraded}`。
 
     非流式那条路（`POST /director/chat`）用它。实现只是把 `collaborate()` 的事件收干——
     循环只有那一份。
@@ -165,26 +186,48 @@ def _safe_assistant_arguments(name: str, args: dict[str, Any]) -> str:
     return json.dumps(safe, ensure_ascii=False)
 
 
-def _prune_messages_for_context(
-    messages: list[dict[str, Any]], max_chars: int = 24000
-) -> list[dict[str, Any]]:
-    """防止多轮工具调用时历史读工具返回（如 read_script、list_characters）
-    持续堆叠挤爆上下文窗口。对较早轮次的超大读工具返回进行安全折叠。"""
-    total = sum(len(str(m.get("content") or "")) for m in messages)
-    if total <= max_chars:
-        return messages
+#: 摘要里那句一句话账要带哪些参数：只挑「认得出是哪一条」的短字段。
+#: 剧情、意图、提示词这些长文本不带——它们正是要折掉的东西。
+_BRIEF_SKIP = frozenset({"why"})
+_BRIEF_VALUE_MAX = 40
+_BRIEF_ARGS_MAX = 5
+#: 读工具的结果里哪几个键说的是「读到哪儿了」。折进摘要之后模型靠它们接着往下读。
+_BRIEF_PROGRESS = ("next_offset", "total", "done")
 
-    pruned: list[dict[str, Any]] = []
-    # 保护前两项（system 与初始 user）及最近两轮
-    threshold_idx = max(2, len(messages) - 6)
-    for idx, msg in enumerate(messages):
-        if idx < threshold_idx and msg.get("role") == "tool":
-            content = str(msg.get("content") or "")
-            if len(content) > 500:
-                folded_hint = "\n...（此前工具数据已折叠以节约上下文）..."
-                msg = {**msg, "content": content[:200] + folded_hint}
-        pruned.append(msg)
-    return pruned
+
+def _brief(name: str, args: Any) -> str:
+    """一次工具调用压成 `name(k=v, …)`：给上下文摘要用的一句话账（`context.Round.notes`）。"""
+    parts: list[str] = []
+    for key, value in (args if isinstance(args, dict) else {}).items():
+        if key in _BRIEF_SKIP or str(key).startswith("__"):
+            continue
+        if isinstance(value, bool | int | float):
+            parts.append(f"{key}={value}")
+        elif isinstance(value, str):
+            if value and len(value) <= _BRIEF_VALUE_MAX:
+                parts.append(f"{key}={value}")
+        elif isinstance(value, list) and value:
+            short = all(isinstance(v, str) and len(v) <= 20 for v in value) and len(value) <= 6
+            parts.append(f"{key}={'/'.join(value)}" if short else f"{key}×{len(value)}")
+        if len(parts) >= _BRIEF_ARGS_MAX:
+            break
+    return f"{name}({', '.join(parts)})"
+
+
+def _overflow(exc: AppError, budget: int) -> AppError:
+    """上下文已经收到底了模型端还是拒收：换一句人话，别把一条裸的 HTTP 400 丢给用户。"""
+    return AppError(
+        ErrorCode.LLM_UNAVAILABLE,
+        "对话超出了这个模型的上下文长度",
+        f"已经把发给模型的对话收到 {budget} 字符以内，模型端仍然拒收。原始报错：{exc.detail}",
+        [
+            "换一个上下文更大的模型（设置页的「LLM」）",
+            "这句话带的附件太长时，只留要它看的那一部分再发",
+            "把任务拆小一点分几次说——已经产出的提案都还在",
+            protocols.MANUAL_WAY_OUT,
+        ],
+        dict(exc.related_ids),
+    )
 
 
 async def collaborate(
@@ -200,10 +243,19 @@ async def collaborate(
 
     事件（`kind`）：
 
+      · `round`   —— 新的一轮往返开始了（`n` 第几轮、`limit` 上限）。长任务靠它说清走到哪了；
       · `delta`   —— 模型正在写的文字增量（`live=False` 时一条都没有）；
       · `tool`    —— 一次工具调用的 `start` / `done`（`done` 带 `ok` 与失败标题）；
       · `op`      —— 新攒出的一条提案，**产出即可见**，不用等这一轮说完；
+      · `retry`   —— 问模型这一下瞬时失败了，等一会儿重试（见 `ai/llm/retry.py`）。
+                     `discard` 是这一次尝试已经吐出去的字数：接收方要把它们从正在写的
+                     那段话里拿掉——重试会把这一轮重写一遍，不拿掉就是两份；
       · `result`  —— **必定收尾**，`propose()` 的那份返回值。
+
+    `result.ended` 说的是**为什么停**：`done` 模型自己说完了 / `limit` 转满轮数 /
+    `stall` 连续空转 / `json` 参数连续损坏。**四种都不是失败**——提案照旧保留，
+    后三种只是「没做完」，由调用方决定怎么告诉用户。`over_limit` 是 `ended == "limit"`
+    的老名字，留给一键全流程那条路。
 
     `scope` 只透传给 `prompts.director()`（那一句「用户现在在哪一页」），不影响别的。
     `live=False` 走非流式的 `complete_tools()`：同一个循环、同一套工具执行，
@@ -220,6 +272,8 @@ async def collaborate(
     ]
     messages.extend(history)
     messages.append({"role": "user", "content": message})
+    #: 到这里为止是开场白。之后每一轮追加的东西由 `window` 记着，超了预算就从最旧的折起。
+    window = context.Window(context_budget(), head=len(messages))
     ops: list[dict[str, Any]] = []
     #: 这一轮对话里**真的看过图**的那几个 asset_id（`look_at_image` 回了
     #: `looked_at_image=true` 才进来）。`set_description` 写到素材上时靠它判断
@@ -230,34 +284,70 @@ async def collaborate(
     #: 就不该只剩最后一句，不然刷新页面等于把看过的内容擦掉。
     said: list[str] = []
     rounds = 0
-    over_limit = True
+    ended = "limit"
     consecutive_json_errors = 0
     #: 连着几轮一次成功的工具调用都没有。>= STALL_LIMIT 就判定转不动、提前收尾。
     consecutive_stalls = 0
+    retries = 0
     limit = max_rounds()
     while rounds < limit:
         rounds += 1
+        yield {"kind": "round", "n": rounds, "limit": limit}
         out: dict[str, Any] = {"content": "", "tool_calls": []}
-        pruned_msgs = _prune_messages_for_context(messages)
-        async for event in _one_round(pruned_msgs, live):
-            if event["kind"] == "final":
-                out = event["out"]
-            else:
-                yield event
+        tried = 0
+        while True:
+            #: 这一次尝试已经吐出去多少字。失败重试时要告诉接收方把它们拿掉。
+            typed = 0
+            try:
+                async for event in _one_round(window.view(messages), live):
+                    if event["kind"] == "final":
+                        out = event["out"]
+                    else:
+                        typed += len(str(event.get("text") or ""))
+                        yield event
+                break
+            except AppError as exc:
+                step = retry.plan(exc, tried, progressed=rounds > 1)
+                #: 上下文超长不是「等一会儿就好」：先把预算减半（下一次 `view()` 会折得
+                #: 更狠）再试。已经收到底了就别再发同一份——那只会得到同一个 400。
+                if step is not None and step.kind == "overflow" and not window.shrink():
+                    step = None
+                if step is None:
+                    if retry.kind_of(exc) == "overflow":
+                        raise _overflow(exc, window.budget) from exc
+                    raise
+                tried += 1
+                retries += 1
+                log.info(
+                    "director.retry",
+                    project_id=pid,
+                    round=rounds,
+                    kind=step.kind,
+                    attempt=step.attempt,
+                    wait=step.wait,
+                )
+                yield {
+                    "kind": "retry",
+                    "attempt": step.attempt,
+                    "of": step.of,
+                    "reason": step.label,
+                    "wait": step.wait,
+                    "discard": typed,
+                }
+                await asyncio.sleep(step.wait)
         calls = out["tool_calls"]
         text = str(out.get("content") or "").strip()
         if not calls:
             if text:
                 said.append(text)
-            over_limit = False
+            ended = "done"
             break
         if text:
             said.append(text)
         for c in calls:
             if isinstance(c.get("arguments"), str):
-                from app.ai.llm.protocols import _tool_args
-
-                c["arguments"] = _tool_args(c.get("name"), c["arguments"])
+                c["arguments"] = protocols._tool_args(c.get("name"), c["arguments"])
+        start = len(messages)
         messages.append(
             {
                 "role": "assistant",
@@ -279,6 +369,7 @@ async def collaborate(
         )
         round_has_ok = False
         round_had_json_err = False
+        notes: list[str] = []
         for call in calls:
             yield {"kind": "tool", "name": call["name"], "phase": "start"}
             done = await _run_one(pid, call, len(ops) + 1, looked)
@@ -293,10 +384,12 @@ async def collaborate(
                 "error": done["error"],
             }
             messages.append({"role": "tool", "tool_call_id": call["id"], "content": done["text"]})
+            notes.append(done["brief"])
             if done["ok"]:
                 round_has_ok = True
             if done["error"] == "INVALID_JSON_ARGS":
                 round_had_json_err = True
+        window.close(start, len(messages), notes)
 
         if round_had_json_err and not round_has_ok:
             consecutive_json_errors += 1
@@ -307,7 +400,7 @@ async def collaborate(
                 )
                 said.append(warn_note)
                 yield {"kind": "delta", "text": f"\n\n{warn_note}"}
-                over_limit = False
+                ended = "json"
                 break
         elif round_has_ok:
             consecutive_json_errors = 0
@@ -326,7 +419,7 @@ async def collaborate(
                 )
                 said.append(warn_note)
                 yield {"kind": "delta", "text": f"\n\n{warn_note}"}
-                over_limit = False
+                ended = "stall"
                 break
     yield {
         "kind": "result",
@@ -334,8 +427,11 @@ async def collaborate(
             "reply": "\n\n".join(said),
             "ops": ops,
             "rounds": rounds,
-            "over_limit": over_limit,
+            "over_limit": ended == "limit",
+            "ended": ended,
             "degraded": False,
+            "retries": retries,
+            "folded": window.folded,
         },
     }
 
@@ -361,7 +457,8 @@ async def _one_round(messages: list[dict[str, Any]], live: bool) -> AsyncIterato
 async def _run_one(
     pid: str, call: dict[str, Any], seq: int, looked: set[str] | None = None
 ) -> dict[str, Any]:
-    """执行一次工具调用。返回 `{text, op, ok, error}`——`text` 是回给模型看的那段。
+    """执行一次工具调用。返回 `{text, op, ok, error, brief}`——`text` 是回给模型看的那段，
+    `brief` 是这一步的一句话账（上下文折叠成摘要时只剩它，见 `context.Window`）。
 
     工具报错**不中断整轮**：把错误原样回给模型，它常常能自己纠正（比如换个对的 id）。
     一路抛出去只会让用户看到一条「AI 失败了」，什么也没拿到。
@@ -373,11 +470,10 @@ async def _run_one(
     name = call["name"]
     args = call.get("arguments")
     if isinstance(args, str):
-        from app.ai.llm.protocols import _tool_args
-
-        args = _tool_args(name, args)
+        args = protocols._tool_args(name, args)
     elif not isinstance(args, dict):
         args = {}
+    brief = _brief(name, args)
     if name not in TOOLS:
         return {
             "text": (
@@ -388,6 +484,7 @@ async def _run_one(
             "op": None,
             "ok": False,
             "error": "UNKNOWN_TOOL",
+            "brief": f"{brief} ✗ 没有这个工具",
         }
     if isinstance(args, dict) and args.get("__incomplete__"):
         err_msg = args.get("__error__") or "参数不符合标准 JSON 格式或在生成中途被截断"
@@ -408,6 +505,7 @@ async def _run_one(
             "op": None,
             "ok": False,
             "error": "INVALID_JSON_ARGS",
+            "brief": f"{name}(…) ✗ 参数损坏，已丢弃",
         }
     seen = looked if looked is not None else set()
     try:
@@ -416,12 +514,30 @@ async def _run_one(
             note = "已记入提案，尚未写入数据库；用户会逐条审阅。"
             if op["warnings"]:
                 note += " 注意：" + "；".join(op["warnings"])
-            return {"text": note, "op": op, "ok": True, "error": ""}
+            return {
+                "text": note,
+                "op": op,
+                "ok": True,
+                "error": "",
+                "brief": f"{brief} → 提案 #{seq}",
+            }
         out = await run_read(pid, name, args)
         if name == "look_at_image" and isinstance(out, dict) and out.get("looked_at_image"):
             seen.add(str(out.get("asset_id") or ""))
         payload = json.dumps(out, ensure_ascii=False)
-        return {"text": payload, "op": None, "ok": True, "error": ""}
+        #: 读到哪儿了要留在账上：折进摘要之后模型靠它接着往下读，而不是从 offset=0 重来。
+        where = (
+            ", ".join(f"{k}={out[k]}" for k in _BRIEF_PROGRESS if k in out)
+            if isinstance(out, dict)
+            else ""
+        )
+        return {
+            "text": payload,
+            "op": None,
+            "ok": True,
+            "error": "",
+            "brief": f"{brief} ✓" + (f" → {where}" if where else ""),
+        }
     except Exception as exc:  # noqa: BLE001 —— 工具的任何失败都只是这一步失败
         log.info("director tool %s failed: %s", name, exc)
         title = str(getattr(exc, "title", type(exc).__name__))
@@ -431,6 +547,7 @@ async def _run_one(
             "op": None,
             "ok": False,
             "error": title,
+            "brief": f"{brief} ✗ {title[:40]}",
         }
 
 
@@ -449,18 +566,25 @@ async def _without_tools(
             or any(word in message for word in ("制帧", "制作图片", "帧图"))
         )
         snapshot = await _snapshot(pid, include_frames=include_frames)
-        data = await llm.complete_json(
-            _fallback_system(scope, production_mode),
-            f"工程现状：\n{snapshot}\n\n用户的要求：{message}",
-        )
+        system = _fallback_system(scope, production_mode)
+        user = f"工程现状：\n{snapshot}\n\n用户的要求：{message}"
+        # 这条路只调一次模型，但那一次同样可能撞上限流 / 断线：瞬时失败照样退避重试。
+        data = await retry.call(lambda: llm.complete_json(system, user))
     except Exception as exc:  # noqa: BLE001
         log.warning("without_tools complete_json failed: %s", exc)
         err_title = getattr(exc, "title", type(exc).__name__)
         err_detail = getattr(exc, "detail", str(exc))
-        reply = (
-            f"模型返回的 JSON 解析失败或因输出过长被截断（{err_title}："
-            f"{err_detail}）。建议分批提出需求，或直接在流程图上手动添加。"
-        )
+        # 「模型服务没应答」和「模型答了但不是合法 JSON」下一步完全不同，别混成一句话。
+        if getattr(exc, "code", None) is ErrorCode.LLM_UNAVAILABLE:
+            reply = (
+                f"模型服务这一次没有应答（{err_title}：{err_detail}）。"
+                "稍后再说一次，或直接在流程图上手动添加——手动路径不依赖 LLM。"
+            )
+        else:
+            reply = (
+                f"模型返回的 JSON 解析失败或因输出过长被截断（{err_title}："
+                f"{err_detail}）。建议分批提出需求，或直接在流程图上手动添加。"
+            )
         yield {"kind": "delta", "text": reply}
         yield {
             "kind": "result",
@@ -469,6 +593,7 @@ async def _without_tools(
                 "ops": [],
                 "rounds": 1,
                 "over_limit": False,
+                "ended": "done",
                 "degraded": True,
             },
         }
@@ -502,6 +627,7 @@ async def _without_tools(
             "ops": ops,
             "rounds": 1,
             "over_limit": False,
+            "ended": "done",
             "degraded": True,
         },
     }

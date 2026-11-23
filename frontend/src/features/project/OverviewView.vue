@@ -342,7 +342,8 @@ function duration(sec: number): string {
       <div class="flex gap-2 p-2">
         <!-- 主区 -->
         <div class="flex min-w-0 flex-1 flex-col gap-2">
-          <AppPanel title="进度">
+          <!-- `data-tour` 是新手引导圈按钮用的锚点（`features/tour/chapters.ts`），不参与样式与行为 -->
+          <AppPanel title="进度" data-tour="overview-progress">
             <EmptyState
               v-if="ov.empty"
               title="这个工程还是空的"
@@ -523,7 +524,7 @@ function duration(sec: number): string {
             </ul>
           </AppPanel>
 
-          <AppPanel title="运行环境">
+          <AppPanel title="运行环境" data-tour="overview-env">
             <ErrorPanel v-if="ov.envError" :dismissible="false" :error="ov.envError" />
             <div v-else-if="ov.environment" class="space-y-2 p-2">
               <div>
@@ -615,14 +616,14 @@ function duration(sec: number): string {
                 <!-- 预设那条路：两份预设，普通镜头与衔接各一份 -->
                 <template v-if="routeInfo.binds === 'preset'">
                   <label class="mt-1 block">
-                    <span class="text-fg-4 text-2xs">SHOT · R2V</span>
+                    <span class="text-fg-3 text-2xs">普通镜头</span>
                     <select
                       :value="r2vPreset"
                       class="border-line-1 bg-base-2 text-fg-1 mt-px h-6 w-full border px-1.5 text-2xs outline-none"
                       :disabled="presetBusy"
                       @change="selectPreset('r2v', ($event.target as HTMLSelectElement).value)"
                     >
-                      <option value="">跟随设置页的 R2V 默认</option>
+                      <option value="">跟随默认预设</option>
                       <option
                         v-for="preset in presets.filter((row) => row.r2v_ready ?? row.ready)"
                         :key="preset.name"
@@ -633,14 +634,14 @@ function duration(sec: number): string {
                     </select>
                   </label>
                   <label class="mt-1 block">
-                    <span class="text-fg-4 text-2xs">衔接 · FL2VA 首尾帧</span>
+                    <span class="text-fg-3 text-2xs">衔接与转场（首尾帧）</span>
                     <select
                       :value="flfPreset"
                       class="border-line-1 bg-base-2 text-fg-1 mt-px h-6 w-full border px-1.5 text-2xs outline-none"
                       :disabled="presetBusy"
                       @change="selectPreset('flf', ($event.target as HTMLSelectElement).value)"
                     >
-                      <option value="">跟随设置页的首尾帧默认</option>
+                      <option value="">跟随默认预设</option>
                       <option
                         v-for="preset in presets.filter((row) => row.flf_ready)"
                         :key="preset.name"
@@ -651,12 +652,14 @@ function duration(sec: number): string {
                     </select>
                   </label>
                   <p class="text-fg-4 mt-1 text-2xs">
-                    两项可以选择同一份预设；普通 Shot 只用 R2V，明确生成衔接时才用 FL2VA。
-                    这里显示的是真正会提交的那一份——这个工程没有单独指定时，它跟着
-                    「预设 Workflow」页上设的 R2V / 首尾帧默认走，在那儿换一份，
-                    所有没单独指定的工程跟着变。
+                    只有这个工程要用别的图时才在这里选；不选就跟着「预设 Workflow」页那张
+                    「默认预设」表走（在那儿换一份，所有没单独指定的工程跟着变）。
+                    下拉里显示的是真正会提交的那一份。
                   </p>
-                  <RouterLink :to="{ name: 'presets' }" class="text-accent mt-1 inline-block text-2xs">
+                  <RouterLink
+                    :to="{ name: 'presets' }"
+                    class="text-accent mt-1 inline-block text-2xs"
+                  >
                     管理预设 Workflow
                   </RouterLink>
                 </template>
@@ -709,7 +712,10 @@ function duration(sec: number): string {
                   >
                     <li v-for="line in routeInfo.contract" :key="line">· {{ line }}</li>
                   </ul>
-                  <RouterLink :to="{ name: 'settings' }" class="text-accent mt-1 inline-block text-2xs">
+                  <RouterLink
+                    :to="{ name: 'settings' }"
+                    class="text-accent mt-1 inline-block text-2xs"
+                  >
                     去设置页配地址与密钥
                   </RouterLink>
                 </template>
@@ -742,7 +748,10 @@ function duration(sec: number): string {
                     <CheckCircle2 v-if="cap.ready" :size="12" class="text-st-done shrink-0" />
                     <CircleSlash v-else :size="12" class="text-st-review shrink-0" />
                     <span class="text-fg-2 text-2xs">{{ cap.capability_label }}</span>
-                    <span class="text-fg-4 min-w-0 flex-1 truncate text-2xs" :title="bindingText(cap)">
+                    <span
+                      class="text-fg-4 min-w-0 flex-1 truncate text-2xs"
+                      :title="bindingText(cap)"
+                    >
                       {{ bindingText(cap) }}
                     </span>
                   </div>

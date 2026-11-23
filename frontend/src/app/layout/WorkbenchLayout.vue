@@ -15,6 +15,9 @@
  * **工程包导出弹窗挂在这里**：它以前只长在项目管理页上，而打开工程之后应用级导航整排
  * 消失（两级互斥），于是「打开了工程却导不出这个工程」。挂在常驻外壳上之后，
  * 标题栏、命令面板、项目概览页三个入口指的都是这一个弹窗。
+ *
+ * **新手引导层也挂在这里**（`features/tour/TourOverlay.vue`）：它要圈的按钮散在每一页上，
+ * 所以只能长在不随路由卸载的外壳里。它取代了原来那个五步的大弹窗向导。
  */
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { RouterView, useRoute, useRouter } from 'vue-router'
@@ -25,18 +28,18 @@ import StatusBar from './StatusBar.vue'
 import TitleBar from './TitleBar.vue'
 import CommandPalette from '@/shared/ui/CommandPalette.vue'
 import ExportPackageDialog from '@/features/packages/ExportPackageDialog.vue'
-import OnboardingWizard from '@/features/onboarding/OnboardingWizard.vue'
+import TourOverlay from '@/features/tour/TourOverlay.vue'
 import { useConsoleStore } from '@/stores/console'
-import { useOnboardingStore } from '@/stores/onboarding'
 import { useProjectStore } from '@/stores/project'
 import { useShellStore } from '@/stores/shell'
 import { useSystemStore } from '@/stores/system'
+import { useTourStore } from '@/stores/tour'
 
 const sys = useSystemStore()
 const proj = useProjectStore()
 const consolePanel = useConsoleStore()
 const shell = useShellStore()
-const wiz = useOnboardingStore()
+const tour = useTourStore()
 const route = useRoute()
 const router = useRouter()
 const paletteOpen = ref(false)
@@ -94,11 +97,10 @@ let poll: number | undefined
 onMounted(() => {
   void sys.refresh()
   sys.connect()
-  // 第一次跑这台机器时自动弹新手引导：状态在后端（onboarding.json），
-  // 所以「关掉过 / 走完过 / 跳过过」刷新页面也不会重新弹一次
-  void wiz.load().then(() => {
-    if (wiz.shouldAutoOpen) wiz.open = true
-  })
+  // 新手引导：从没看过的人自动开始，看到一半刷新了页面的接着摆回来。「看没看过」对管得了
+  // 这台机器的人记在后端（onboarding.json，所以退出过 / 走完过不会再弹），别的访问者记在
+  // 这台浏览器里——他读不了那份应用级状态（那只会是一条 403）。规矩都在 `stores/tour.ts`。
+  void tour.boot()
   // 依赖状态可能在应用运行期间变化（用户启动了 ComfyUI），低频复查
   poll = window.setInterval(() => {
     if (!document.hidden) void sys.refresh()
@@ -141,6 +143,6 @@ onUnmounted(() => {
       （`ExportPackageDialog`），这里只负责让它在任何一页都叫得出来。
     -->
     <ExportPackageDialog v-if="pid" v-model:open="shell.exportOpen" :pid="pid" />
-    <OnboardingWizard />
+    <TourOverlay />
   </div>
 </template>

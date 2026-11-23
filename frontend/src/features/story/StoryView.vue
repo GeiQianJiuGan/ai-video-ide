@@ -359,23 +359,27 @@ function fmtDuration(n: number): string {
 
     <div class="flex min-h-0 flex-1 gap-2 p-2">
       <!-- 主栏：已落库的 Scene / Shot。AI 的提案不画在这里——它在右侧停靠栏里逐条审阅 -->
-      <AppPanel title="幕与镜头" class="min-h-0 min-w-0 flex-1">
+      <!-- `data-tour` 是新手引导圈按钮用的锚点（`features/tour/chapters.ts`），不参与样式与行为 -->
+      <AppPanel title="幕与镜头" class="min-h-0 min-w-0 flex-1" data-tour="story-scenes">
         <template #actions>
-          <input
-            v-model="newSceneTitle"
-            placeholder="新场景名"
-            class="border-line-1 bg-base-2 text-fg-1 placeholder:text-fg-4 focus:border-accent/60 h-5 w-32 border px-1.5 text-2xs outline-none"
-            @keyup.enter="createScene()"
-          />
-          <AppButton
-            size="sm"
-            variant="primary"
-            :disabled="story.busy"
-            title="建一场；名字空着就叫「第 N 场」"
-            @click="createScene()"
-          >
-            <Plus :size="10" />新建
-          </AppButton>
+          <!-- 名字与按钮包成一组：引导要把「建一幕」这两样一起圈住 -->
+          <span class="flex items-center gap-1" data-tour="story-new-scene">
+            <input
+              v-model="newSceneTitle"
+              placeholder="新场景名"
+              class="border-line-1 bg-base-2 text-fg-1 placeholder:text-fg-4 focus:border-accent/60 h-5 w-32 border px-1.5 text-2xs outline-none"
+              @keyup.enter="createScene()"
+            />
+            <AppButton
+              size="sm"
+              variant="primary"
+              :disabled="story.busy"
+              title="建一场；名字空着就叫「第 N 场」"
+              @click="createScene()"
+            >
+              <Plus :size="10" />新建
+            </AppButton>
+          </span>
         </template>
 
         <!-- 已落库 -->
@@ -485,7 +489,7 @@ function fmtDuration(n: number): string {
         </div>
       </AppPanel>
 
-      <AppPanel title="场景属性" class="min-h-0 w-80 shrink-0">
+      <AppPanel title="场景属性" class="min-h-0 w-80 shrink-0" data-tour="story-scene-props">
         <EmptyState
           v-if="!story.selectedScene"
           title="尚无选中场景"

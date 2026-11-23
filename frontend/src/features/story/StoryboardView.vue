@@ -498,8 +498,8 @@ async function confirmDeleteScene(): Promise<void> {
       <select v-model="filter" class="border-line-1 bg-base-2 text-fg-1 h-5 border px-1 text-2xs outline-none"><option value="all">全部 Shot</option><option value="issues">只看上下文不完整</option><option v-for="s in SHOT_STATUS" :key="s" :value="s">{{ SHOT_STATUS_LABEL[s] }}</option></select>
       <span class="text-fg-3 text-2xs">{{ total.shots }} Shot<span v-if="total.transitions"> · {{ total.transitions }} 段转场</span> · {{ fmtDuration(total.duration) }}<span v-if="total.issues" class="text-st-review"> · {{ total.issues }} 个缺上下文</span></span>
       <AppButton size="sm" variant="ghost" title="导入本地长视频并自动切分为镜头分镜（零复制）" @click="ingestModalOpen = true"><Scissors :size="10" />导入长视频加工</AppButton>
-      <AppButton size="sm" :disabled="!story.shot || enqueuing || story.busy" title="生成当前 Shot 所在场景的全部镜头" @click="generateScene()"><Sparkles :size="10" />生成本场 Shot</AppButton>
-      <AppButton size="sm" variant="primary" :disabled="enqueuing || story.busy || !realCards.length" :title="isFrames ? '按各镜头保存的帧图与视频描述批量入队' : '按 Shot 顺序串行生成；上一条完成并产出末帧后才执行下一条'" @click="runSequential()"><Sparkles :size="10" />{{ isFrames ? '批量生成' : '单线程续接' }}</AppButton>
+      <AppButton size="sm" data-tour="board-generate-scene" :disabled="!story.shot || enqueuing || story.busy" title="生成当前 Shot 所在场景的全部镜头" @click="generateScene()"><Sparkles :size="10" />生成本场 Shot</AppButton>
+      <AppButton size="sm" variant="primary" data-tour="board-run" :disabled="enqueuing || story.busy || !realCards.length" :title="isFrames ? '按各镜头保存的帧图与视频描述批量入队' : '按 Shot 顺序串行生成；上一条完成并产出末帧后才执行下一条'" @click="runSequential()"><Sparkles :size="10" />{{ isFrames ? '批量生成' : '单线程续接' }}</AppButton>
       <AppButton size="sm" :disabled="enqueuing || story.busy || !readyLinks.length" :title="transitionTitle" @click="runTransitions()"><Sparkles :size="10" />一键生成转场<span v-if="readyLinks.length" class="tnum"> {{ readyLinks.length }}</span><span v-else-if="blockedLinks.length" class="text-st-review tnum"> 等 {{ blockedLinks.length }}</span></AppButton>
       <AppButton v-if="pendingPosters.length" size="sm" variant="ghost" :disabled="posterBusy" @click="extractPosters()"><Image :size="10" />补首帧 {{ pendingPosters.length }}</AppButton>
       <AppButton size="sm" variant="ghost" @click="consolePanel.openWith('jobs')"><ListVideo :size="10" />任务</AppButton>
@@ -510,7 +510,8 @@ async function confirmDeleteScene(): Promise<void> {
     <ErrorPanel v-if="enqueueError && !dropAsk" class="mx-2 mt-2" :error="enqueueError" @dismiss="enqueueError = null" />
     <div v-if="enqueueNote" class="border-line-1 bg-base-2 mx-2 mt-2 border p-1.5 text-2xs"><p class="text-fg-2">{{ enqueueNote }}</p><p v-for="s in skipped" :key="s.shot_id" class="text-st-review">跳过 {{ s.index_no }}：{{ s.error?.title }} — {{ s.error?.detail }}</p><template v-if="transitionRun"><p v-for="made in transitionRun.transitions" :key="made.shot_id" class="text-fg-3">{{ made.reused ? '已有成片，跳过' : '已入队' }}：{{ made.note ?? made.shot_id }}</p><p v-for="s in transitionRun.skipped" :key="s.link_id" class="text-st-review">跳过 {{ s.where }}：{{ s.error ? `${s.error.title} — ${s.error.detail}` : s.reason }}</p><p v-for="b in transitionRun.plan.blocked" :key="b.link_id" class="text-st-review">{{ b.why }} — {{ b.how }}</p></template></div>
     <div class="flex min-h-0 flex-1 gap-2 p-2">
-      <section class="border-line-1 bg-base-1 flex min-h-0 min-w-0 flex-1 flex-col border">
+      <!-- `data-tour` 是新手引导圈按钮用的锚点（`features/tour/chapters.ts`），不参与样式与行为 -->
+      <section data-tour="board-lanes" class="border-line-1 bg-base-1 flex min-h-0 min-w-0 flex-1 flex-col border">
         <header class="border-line-1 flex shrink-0 items-center gap-2 border-b px-2 py-1.5">
           <span class="text-fg-1 text-xs">Scene 泳道</span>
           <span class="text-fg-4 text-2xs">点击图片预览 · 双击卡片进入 Shot 工作台 · 卡片之间那条线是转场，没配过就是无转场（直接硬切）</span>
@@ -642,7 +643,7 @@ async function confirmDeleteScene(): Promise<void> {
           </section>
         </div>
       </section>
-      <aside class="border-line-1 bg-base-1 w-80 shrink-0 overflow-auto border">
+      <aside data-tour="board-inspector" class="border-line-1 bg-base-1 w-80 shrink-0 overflow-auto border">
         <header class="border-line-1 flex items-center gap-2 border-b px-2 py-1.5"><span class="text-fg-1 text-xs">Shot 属性</span><span v-if="story.shot" class="text-fg-4 min-w-0 flex-1 truncate text-2xs">{{ story.shot.title }}</span></header>
         <EmptyState v-if="!story.shot" title="尚无选中 Shot" body="点击卡片选中，点击图片预览视频，双击进入完整工作台。" />
         <div v-else class="space-y-3 p-2">

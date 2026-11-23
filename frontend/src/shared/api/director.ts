@@ -4,7 +4,10 @@ import type { ProductionMode } from '@/app/productionNavigation'
  *
  * 字段与后端 app/api/director.py + services/director.py 一一对应。
  *
- * 三个形状上的要点：
+ * 四个形状上的要点：
+ *   0. **一轮协作跑在后端的后台任务里，不绑在哪一条连接上**——`startRun()` 立刻返回，
+ *      `followRun()` 只是订阅它的事件（断了带着序号回来续看），`stopRun()` 才是停下它。
+ *      刷新页面、断网、关掉这一栏，那一轮都照跑；`history().run` 说的是「现在有没有一轮在跑」。
  *   1. **提案不是改动**——`chat()` 回来的 `ops` 只是提案，数据库一行没变；
  *      只有 `apply()` 才落库，而且只落 `op !== 'reject'` 的条目。
  *      **唯一的例外是免确认模式**（`history().auto.apply`）：那时 `chat()` 在同一个请求里
@@ -224,12 +227,52 @@ export interface DirectorAuto {
   hint: string
 }
 
+/**
+ * 一轮后台协作的进度。**事件不在这里**（走 `followRun()`），这只是「它走到哪了」。
+ *
+ * `seq` 是事件日志现在有几条：续看时把它当 `after` 带上，就只收之后的。
+ */
+export interface DirectorRun {
+  id: string
+  /** running 在跑 / done 讲完了 / stopped 被停下 / error 出错了。 */
+  status: 'running' | 'done' | 'stopped' | 'error'
+  /** 用户那句话的开头。 */
+  message: string
+  scope: string
+  started_at: string
+  finished_at: string | null
+  /** 走到第几轮往返、上限是几轮（设置页「协作栏单轮最多往返几次」）。 */
+  rounds: number
+  limit: number
+  /** 已经攒了几条提案。 */
+  ops: number
+  seq: number
+}
+
+/**
+ * 一轮是怎么收的尾。**只有 `error` 是失败**：
+ * `done` 模型自己说完了 / `limit` 转满轮数 / `stall` 连续空转 / `json` 参数连续损坏 /
+ * `stopped` 被用户停下——后四种都只是「没做完」，提案照旧保留，界面给一颗「继续」。
+ *
+ * 它也写在那条 assistant 记录上（`content.ended`，正常说完时没有这个键；出错时再带
+ * `content.error` 四要素）：后台那一轮可能在没人看的时候结束，历史得自己说得清。
+ */
+export type DirectorEnded = 'done' | 'limit' | 'stall' | 'json' | 'stopped' | 'error'
+
 export interface DirectorHistory {
   turns: DirectorTurn[]
   llm: DirectorLlm
   attach: DirectorAttachInfo
   auto: DirectorAuto
+  /** 有一轮协作正在后台跑时是它的进度，没有就是 null。协作栏据此接回去续看。 */
+  run: DirectorRun | null
   note: string
+}
+
+/** `startRun()` 的回执：那一轮 + 刚落下的那条 user 记录（直接接在历史后面，不用再拉一遍）。 */
+export interface DirectorStarted {
+  run: DirectorRun
+  turn: DirectorTurn
 }
 
 /**
@@ -248,6 +291,8 @@ export interface DirectorChat extends DirectorAutoApplied {
   ops: DirectorOp[]
   /** true = 这个端不支持工具调用，走的是一次性产出提案的退化路径。 */
   degraded: boolean
+  /** 怎么收的尾。转满轮数不再是一条错误，而是 `limit`。 */
+  ended: DirectorEnded
 }
 
 export interface DirectorApplyFail {
@@ -271,13 +316,34 @@ export interface DirectorToolStep {
   error?: string
 }
 
-/** 流式正常收尾。`turns` 是刚落下的记录（assistant + 有提案时的 proposal）。 */
+/** 一轮的收尾。`turns` 是刚落下的记录（assistant + 有提案时的 proposal）。 */
 export interface DirectorDone extends DirectorAutoApplied {
   turns: DirectorTurn[]
+  /** 这一轮的全部提案——以它为准（中途断线漏收的 `op` 事件也都在这里）。 */
   ops: DirectorOp[]
   degraded: boolean
-  /** 这一轮和模型往返了几次。转满上限（设置页「协作栏单轮最多往返几次」）会走 error 那条。 */
+  /** 这一轮和模型往返了几次。 */
   rounds: number
+  /** 怎么收的尾。**转满轮数 / 空转 / 被停下都走这里，不是 error**——提案都还在。 */
+  ended: DirectorEnded
+  /** true = 是被停下的（`ended === 'stopped'`）。停不是失败。 */
+  stopped?: boolean
+}
+
+/**
+ * 问模型那一下瞬时失败了（限流 / 网关 5xx / 断线），后端正在等一会儿重试。
+ * **这不是错误**：界面说一句「在等什么」就够了，重试用尽才会真的收到 error。
+ */
+export interface DirectorRetry {
+  /** 第几次重试 / 这一种失败最多重试几次。 */
+  attempt: number
+  of: number
+  /** 一句人话：在等什么。 */
+  reason: string
+  /** 等几秒。 */
+  wait: number
+  /** 失败那次已经写出去的字数——要从正在写的那段话末尾拿掉（重试会把这一轮重写一遍）。 */
+  discard: number
 }
 
 /** 一键全流程里的一步。`error` 只出现在被打断的那一步上（前面几步照旧落好了）。 */
@@ -329,14 +395,18 @@ export interface DirectorAutopilot {
 }
 
 /**
- * 流式事件。**`error` 不在这里**——它被 `chatStream()` 抛成 `ApiError`，
- * 于是调用方对「开流前失败」和「半路挂了」只有一套错误处理。
+ * 一轮后台协作的事件。`seq` 是它在那一轮里的序号（续看时带回去）。
+ * **`error` 不在这里**——它被 `followRun()` 抛成 `ApiError`，于是调用方对「开流前失败」
+ * 和「那一轮出错了」只有一套错误处理。
  */
-export type DirectorStreamEvent =
+export type DirectorRunEvent = { seq: number } & (
+  | { event: 'round'; data: { n: number; limit: number } }
   | { event: 'delta'; data: { text: string } }
   | { event: 'tool'; data: DirectorToolStep }
   | { event: 'op'; data: DirectorOp }
+  | { event: 'retry'; data: DirectorRetry }
   | { event: 'done'; data: DirectorDone }
+)
 
 export const directorApi = {
   history: (pid: string) => api.get<DirectorHistory>(`/projects/${pid}/director`),
@@ -346,7 +416,8 @@ export const directorApi = {
    * `scope` 是「用户现在开着哪一页」（`script` 剧本页 / `flow` 幕流程图页）。它只影响这一次
    * 请求拼出来的系统提示词，不落库——两页共用同一个会话，换页不该让历史对话变味。
    *
-   * 这是不流式那条（兼容路径）。界面走的是下面的 `chatStream()`。
+   * 这是不流式那条（兼容路径，绑在这条请求上）。界面走的是下面的 `startRun()` +
+   * `followRun()`——那一轮跑在后台，断了能续。
    */
   chat: (
     pid: string,
@@ -362,24 +433,48 @@ export const directorApi = {
       production_mode,
     }),
   /**
-   * 同一件事，但一边说一边给。**照旧一行库都不动**（`done` 里的 `turns` 只是聊天记录）。
+   * 说一句话，起一轮**后台**协作，立刻返回。**照旧一行库都不动。**
    *
-   * 三条与不流式那条一致的规矩：
-   *   1. **`done` 与 `error` 互斥且必有其一**——`error` 在这里表现为抛 `ApiError`，
-   *      所以正常收尾一定是最后那条 `done`；
-   *   2. **半路挂了也不白干**：抛出来之前收到的 `op` 全部有效，后端已经把它们落成记录，
-   *      刷新页面还在；
-   *   3. **`signal` 用来「停」**：abort 之后迭代直接结束，不抛——已经收到的照旧有效。
+   * 那一轮不绑在这条请求上：之后用 `followRun()` 订阅它的事件。能先报的错都在这里报
+   * （消息是空的 / LLM 没配 / 工程没打开 / 已经有一轮在跑），拿到的是正常的 `ApiError`。
    */
-  chatStream: (
+  startRun: (
     pid: string,
     message: string,
     scope: DirectorScope = 'flow',
-    signal?: AbortSignal,
     attachments: DirectorAttachment[] = [],
     production_mode?: ProductionMode,
-  ): AsyncGenerator<DirectorStreamEvent> =>
-    stream(pid, message, scope, signal, attachments, production_mode),
+  ) =>
+    api.post<DirectorStarted>(`/projects/${pid}/director/runs`, {
+      message,
+      scope,
+      attachments,
+      production_mode,
+    }),
+  /**
+   * 订阅一轮的事件：先回放 `after` 之后已经发生的，再跟着直播到收尾。
+   *
+   * 四条规矩：
+   *   1. **`done` 与 `error` 互斥且必有其一**——`error` 在这里表现为抛 `ApiError`，
+   *      所以正常收尾一定是最后那条 `done`（转满轮数、被停下也是 `done`，看 `ended`）；
+   *   2. **断开这条流不会停下那一轮**——要停走 `stopRun()`。`signal` 只是「不看了」；
+   *   3. **断了就带着最后收到的 `seq` 再订阅一次**：一个字都不丢。流没等到收尾事件就
+   *      结束了（网络断了）时迭代照常结束或抛 `NETWORK_ERROR`，由调用方决定要不要续；
+   *   4. **那一轮已经不在了**（后端重启过）是 `NOT_FOUND` + `related_ids.run_id`——
+   *      照历史对齐即可，已经落成记录的都还在。
+   */
+  followRun: (
+    pid: string,
+    rid: string,
+    after = 0,
+    signal?: AbortSignal,
+  ): AsyncGenerator<DirectorRunEvent> => follow(pid, rid, after, signal),
+  /**
+   * 停下一轮。**停不是失败**：已经说过的话与攒出的提案先落成记录再收尾，订阅者会收到
+   * 一条 `done`（`stopped: true`）。幂等——它刚好自己跑完了也不报错。
+   */
+  stopRun: (pid: string, rid: string) =>
+    api.post<{ run: DirectorRun | null }>(`/projects/${pid}/director/runs/${rid}/stop`),
   apply: (pid: string, ops: DirectorOp[]) =>
     api.post<DirectorApply>(`/projects/${pid}/director/apply`, { ops }),
   /**
@@ -411,24 +506,19 @@ export const directorApi = {
   clear: (pid: string) => api.del<void>(`/projects/${pid}/director`),
 }
 
-async function* stream(
+async function* follow(
   pid: string,
-  message: string,
-  scope: DirectorScope,
+  rid: string,
+  after: number,
   signal?: AbortSignal,
-  attachments: DirectorAttachment[] = [],
-  production_mode?: ProductionMode,
-): AsyncGenerator<DirectorStreamEvent> {
-  const path = `/projects/${pid}/director/chat/stream`
-  for await (const frame of api.stream(
-    path,
-    { message, scope, attachments, production_mode },
-    signal,
-  )) {
+): AsyncGenerator<DirectorRunEvent> {
+  const path = `/projects/${pid}/director/runs/${rid}/events?after=${after}`
+  for await (const frame of api.stream(path, undefined, signal, 'GET')) {
     if (frame.event === 'error') {
       // 状态码是 200——错误是在流里来的。但对调用方来说它和开流前失败没有区别。
       throw new ApiError((frame.data as { error: ErrorPayload }).error, 200)
     }
-    yield frame as DirectorStreamEvent
+    const seq = Number(frame.id)
+    yield { ...frame, seq: Number.isFinite(seq) ? seq : 0 } as DirectorRunEvent
   }
 }

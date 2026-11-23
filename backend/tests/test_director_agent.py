@@ -6,7 +6,8 @@
      改它必须经过逐条点头；
   2. **`apply` 只落未 reject 的**。丢弃一条，那一条就得真的没发生；
   3. **没配 LLM 不是崩溃**：`LLM_UNAVAILABLE` 四要素齐全，且建议里必须写出手动路径；
-  4. **转满轮数也不白干**：提案照旧落成一条记录，刷新页面还在。
+  4. **转满轮数也不白干，而且不是报错**：提案照旧落成一条记录，刷新页面还在；
+     响应是正常的 201，`ended` 说清「没做完」——那几十条提案明明都在，不该给一块红色面板。
 
 LLM 一律 monkeypatch 掉——测的是我们这一侧的行为，不是某个模型的脾气。
 """
@@ -164,11 +165,17 @@ def test_over_limit_keeps_what_it_already_proposed(
         [{"content": "", "tool_calls": [call("add_scene", title="又一幕", why="停不下来")]}],
     )
     resp = client.post(f"{API}/projects/{pid}/director/chat", json={"message": "一直加"})
-    assert resp.status_code == 400
-    err = error_of(resp)
-    assert any("提案" in s for s in err["suggestions"]), "必须告诉用户已产出的提案仍可审阅"
+    # 转满轮数**不是失败**：提案都在，只是这一趟没做完。以前这里是一条 400。
+    assert resp.status_code == 201, resp.text
+    body = resp.json()
+    assert body["ended"] == "limit"
+    assert len(body["ops"]) == agent.MAX_ROUNDS
 
     history = client.get(f"{API}/projects/{pid}/director").json()
+    said = next(t for t in history["turns"] if t["role"] == "assistant")
+    assert said["content"]["ended"] == "limit", "怎么收的尾要写进记录，刷新之后还说得清"
+    assert "提案" in said["content"]["text"], "必须告诉用户已产出的提案仍可审阅"
+    assert "继续" in said["content"]["text"], "没做完就得说怎么接着做"
     proposal = next(t for t in history["turns"] if t["role"] == "proposal")
     assert len(proposal["content"]["ops"]) == agent.MAX_ROUNDS, "每轮各提一条，一条都不该丢"
     assert client.get(f"{API}/projects/{pid}/scenes").json() == []
@@ -226,7 +233,8 @@ def test_max_rounds_follows_the_app_setting(
         [{"content": "", "tool_calls": [call("add_scene", title="又一幕", why="停不下来")]}],
     )
     resp = client.post(f"{API}/projects/{pid}/director/chat", json={"message": "一直加"})
-    assert resp.status_code == 400
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["ended"] == "limit"
     assert len(calls) == 4
     history = client.get(f"{API}/projects/{pid}/director").json()
     proposal = next(t for t in history["turns"] if t["role"] == "proposal")

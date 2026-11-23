@@ -262,9 +262,9 @@ ROLE_SETTING: dict[str, str] = {"r2v": "video_r2v_preset", "flf": "video_flf_pre
 #: `services/route.py::preset_error` 那几句话更长（要点名 FL2VA），刻意不共用这一格。
 ROLE_LABEL: dict[str, str] = {"r2v": "R2V 默认", "flf": "首尾帧默认"}
 
-#: 角色 → 「预设 Workflow」页上那颗按钮的**原字**（前端 `shared/lib/presets.ts` 那张角色表）。
-#: 错误建议里让用户「去按哪颗按钮」时一律引这里：说成别的字，用户在页面上就找不到那颗按钮。
-ROLE_ACTION: dict[str, str] = {"r2v": "设为 R2V 默认", "flf": "设为首尾帧默认"}
+#: 角色 → 「默认预设」那张表上**那一行叫什么**（与下面 `PURPOSES` 的 `label` 同一份字）。
+#: 错误建议里让用户「去哪一行选」时一律引这里：说成别的字，用户在页面上就找不到那一行。
+ROLE_ACTION: dict[str, str] = {"r2v": "普通镜头", "flf": "衔接与转场"}
 
 #: 角色 → 这份图要能干这件事必须标齐的入口。**能不能用只认 `inspect()` 的 `*_ready`**，
 #: 这张表只用来在「不可用」那句话里点名缺了哪一个。
@@ -290,6 +290,118 @@ def app_default(role: str) -> str | None:
         if name:
             return name
     return None
+
+
+#: **应用级「每种用途用哪一份图」——界面上只有这一张表**（「预设 Workflow」页与设置页共用
+#: 同一个组件，`GET /settings/presets` 的 `purposes` 就是它）。
+#:
+#: 以前同一件事有三个入口、六个格子：设置页里六个手填预设名的文本框、设置页底部那份预设清单
+#: 上每行四颗「设为…默认」、「预设 Workflow」页上一模一样的四颗；视频那一族还分「共用 / R2V /
+#: 首尾帧」三格，后两格留空退回共用——用户看到的是一堆互相覆盖的格子，得自己猜谁压谁。
+#:
+#: 现在每种用途一行、一个下拉：`key` 是这一行写的设置键，`flag` 是那份图能不能干这件事
+#: （`inspect()` 给的就绪标记，这里一条新规则都不写），`inherits` 非空 = 这一行留空时沿用
+#: 普通镜头那一份。**解析顺序一个字都没改**（`app_default` / `purpose_preset`）：
+#: 「普通镜头」那一行写的是原来共用的那一格（`video.preset`），老的 `video.r2v_preset`
+#: 照旧排在它前面生效，界面在这一行重选时顺手清掉它（`clears`），于是老配置不坏、新配置只剩一格。
+PURPOSES: tuple[dict[str, str], ...] = (
+    {"id": "r2v", "label": "普通镜头", "key": "video.preset", "attr": "video_preset",
+     "flag": "r2v_ready", "inherits": "", "needs": "AIVS_PROMPT"},
+    {"id": "flf", "label": "衔接与转场", "key": "video.flf_preset", "attr": "video_flf_preset",
+     "flag": "flf_ready", "inherits": "r2v", "needs": "AIVS_FIRST_FRAME / AIVS_LAST_FRAME"},
+    {"id": "refine", "label": "二次处理", "key": "refine.preset", "attr": "refine_preset",
+     "flag": "refine_ready", "inherits": "r2v", "needs": "AIVS_SOURCE_VIDEO"},
+    {"id": "image", "label": "出图", "key": "image.preset", "attr": "image_preset",
+     "flag": "prompt_ok", "inherits": "", "needs": "AIVS_PROMPT"},
+    {"id": "audio", "label": "声音", "key": "audio.preset", "attr": "audio_preset",
+     "flag": "audio_ready", "inherits": "", "needs": "AIVS_AUDIO_TEXT / AIVS_AUDIO_PROMPT"},
+)  # fmt: skip
+
+#: 用途 → 没指定时会怎样。只有普通镜头是「按下生成就报错」，其余都有手动那条路（硬约束 2）。
+PURPOSE_UNSET: dict[str, str] = {
+    "r2v": "还没选：按下生成会报「还没有选生成预设」",
+    "flf": "还没选，普通镜头那一行也空着：衔接与转场做不了",
+    "refine": "还没选，普通镜头那一行也空着：超分 / 插帧做不了",
+    "image": "没指定：本机 ComfyUI 出图用不了，素材图照旧可以手动上传",
+    "audio": "没指定：本机 ComfyUI 配音用不了，音频照旧可以手动导入",
+}
+
+
+def _fallback_of(spec: dict[str, str]) -> str:
+    """这一行留空时会沿用哪一份。**照真实的解析顺序答**，不照界面上那句话。
+
+    首尾帧退回的是共用那一格（`video.preset`），二次处理退回的是普通镜头最终那一份
+    （`app_default("r2v")`）——老配置里 `video.r2v_preset` 还在时两者不是同一份，如实说。
+    """
+    if not spec["inherits"]:
+        return ""
+    if spec["id"] == "flf":
+        return str(settings.video_preset or "").strip()
+    return app_default("r2v") or ""
+
+
+def purpose_preset(purpose: str) -> str | None:
+    """应用级这一种用途最终提交哪一份图（没有就是 None）。视频两个角色就是 `app_default`。"""
+    if purpose in PRESET_ROLES:
+        return app_default(purpose)
+    spec = next((p for p in PURPOSES if p["id"] == purpose), None)
+    if spec is None:
+        return None
+    own = str(getattr(settings, spec["attr"], "") or "").strip()
+    return own or _fallback_of(spec) or None
+
+
+def purposes() -> dict[str, Any]:
+    """那张「用途 → 用哪一份图」的表，连同每一行现在能不能用、为什么不能。
+
+    每行：`value` 这一行自己选的 / `fallback` 留空时沿用的 / `effective` 最终那一份 /
+    `options` 能干这件事的图 / `ready` + `issue`。**读路径绝不抛**——图被删了、换了机器、
+    入口没标齐，都写成 `issue` 一句话。
+    """
+    by_name = {row["name"]: row for row in listing()}
+    legacy = str(settings.video_r2v_preset or "").strip()
+    rows: list[dict[str, Any]] = []
+    for spec in PURPOSES:
+        own = str(getattr(settings, spec["attr"], "") or "").strip()
+        if spec["id"] == "r2v":
+            own = app_default("r2v") or ""  # 老的 `video.r2v_preset` 排在前面，如实显示
+        fallback = _fallback_of(spec)
+        effective = own or fallback
+        report = by_name.get(effective)
+        ready = bool(report and report.get(spec["flag"]))
+        if not effective:
+            issue = PURPOSE_UNSET[spec["id"]]
+        elif report is None:
+            issue = f"「{effective}」不在预设目录里了（被删了或换了机器），重新选一份"
+        elif not ready:
+            issue = f"「{effective}」里没有标 {spec['needs']}，{spec['label']}用不了它"
+            if not own:
+                issue += "——在这一行单独选一份"
+        else:
+            issue = ""
+        rows.append(
+            {
+                "id": spec["id"],
+                "label": spec["label"],
+                "key": spec["key"],
+                #: 在这一行重选时要一并清掉的老格子（只有普通镜头那一行有）。
+                "clears": ["video.r2v_preset"] if spec["id"] == "r2v" else [],
+                "value": own,
+                "inherits": bool(spec["inherits"]),
+                "fallback": fallback,
+                "effective": effective,
+                "options": [n for n, r in by_name.items() if r.get(spec["flag"])],
+                "ready": ready,
+                "issue": issue,
+            }
+        )
+    notes: list[str] = []
+    if legacy and legacy != str(settings.video_preset or "").strip():
+        notes.append(
+            f"这台机器还留着旧版的「R2V 单独默认」（{legacy}），它现在排在最前面生效。"
+            "在「普通镜头」那一行重选一次，就并回这张表了。"
+        )
+    return {"rows": rows, "notes": notes}
 
 
 def presets_dir() -> Path:

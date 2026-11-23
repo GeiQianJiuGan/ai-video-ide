@@ -16,18 +16,34 @@
  *      共用一个 store，同一段话画两遍。所以那两页的内嵌栏已经撤掉，改成打开这一栏。
  *   3. **落库后不由这一栏去重拉页面**：它不知道此刻开着哪一页。改成
  *      `shell.bumpApplied()`，关心的页面自己 watch（见 `stores/shell.ts`）。
+ *   4. **收着的时候也要把在后台跑的那一轮接回来**。一轮协作跑在后端的后台任务里，刷新页面
+ *      它照跑；可这一栏收着时里面的面板根本没挂载，没人去问「有没有一轮在跑」——于是标题栏
+ *      那个运行标识亮不起来，免确认模式落完库之后开着的那一页也不会重拉。所以进工程时由
+ *      这一层（它常驻）问一次；面板打开时自己会再对一遍，两边走的是同一个 `load()`。
  */
-import { computed } from 'vue'
+import { computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import DirectorPanel from '@/features/director/DirectorPanel.vue'
 import type { DirectorScope } from '@/shared/api/director'
+import { useDirectorStore } from '@/stores/director'
 import { useShellStore } from '@/stores/shell'
 import { loadProductionMode, productionModeForRoute } from '@/app/productionNavigation'
 
-defineProps<{ projectId: string | null }>()
+const props = defineProps<{ projectId: string | null }>()
 
 const route = useRoute()
 const shell = useShellStore()
+const director = useDirectorStore()
+
+watch(
+  () => props.projectId,
+  (pid) => {
+    // 开着的时候面板自己会拉（`onMounted`），这里只管收着的那种情况。失败不用管：
+    // 协作栏打开时照样会再拉一遍，那时原因会显示在它自己的错误面板里。
+    if (pid && !shell.directorOpen) void director.load(pid).catch(() => {})
+  },
+  { immediate: true },
+)
 
 const productionMode = computed(
   () =>
@@ -103,6 +119,7 @@ function startResize(e: PointerEvent): void {
 <template>
   <section
     v-if="projectId && shell.directorOpen"
+    data-tour="director-dock"
     class="relative flex shrink-0 flex-col"
     :style="{ width: `${shell.directorWidth}px` }"
   >

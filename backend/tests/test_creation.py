@@ -388,3 +388,61 @@ async def test_atomic_bundle_rolls_back_and_does_not_share_session_with_child_ta
             raise RuntimeError("roll back complete bundle")
     async with db.read() as session:
         assert await session.get(CreationRun, "crn_atomic") is None
+
+
+def refused(status):
+    return AppError(
+        ErrorCode.LLM_UNAVAILABLE,
+        f"LLM 服务拒绝了这次请求（HTTP {status}）",
+        "http://llm.test/v1/chat/completions：rate limited or bad key",
+        ["稍后重试"],
+        {"status": status, "kind": "http"},
+    )
+
+
+def test_transient_llm_failure_backs_off_without_spending_a_repair(client, pid, ai, monkeypatch):
+    """限流 / 网关 5xx 是「这一下没问到」，不是草稿有毛病：退避重试，不占修复次数。"""
+    original = llm.complete_json
+    failures = 0
+
+    async def flaky(system, user):
+        nonlocal failures
+        if json.loads(user)["schema"]["title"] == "SceneDraft" and failures < 2:
+            failures += 1
+            raise refused(429)
+        return await original(system, user)
+
+    monkeypatch.setattr(llm, "complete_json", flaky)
+    root, _ = start(client, pid)
+    row = wait(client, root)
+    assert row["status"] == "review", row["state"]
+    assert failures == 2
+    assert row["state"]["attempts"] == [], "模型服务抖了一下，不该算成一次修复"
+    assert len(row["state"]["scenes"]) == 3
+    assert "error" not in row["state"]
+
+
+def test_misconfigured_llm_stops_at_once_with_a_readable_reason(client, pid, ai, monkeypatch):
+    """密钥错了把同一句再问三遍也是 401：立刻停下并说清原因，修好之后照旧从检查点恢复。"""
+    original = llm.complete_json
+    asked = 0
+
+    async def denied(system, user):
+        nonlocal asked
+        asked += 1
+        raise refused(401)
+
+    monkeypatch.setattr(llm, "complete_json", denied)
+    root, rid = start(client, pid)
+    row = wait(client, root)
+    assert row["status"] == "failed"
+    assert asked == 1, "以前同一句会连问三遍"
+    assert row["state"]["attempts"] == []
+    # 任务卡上那句「为什么停下了」得带上关键的那半句标题，不能只剩一个地址
+    assert "401" in row["state"]["error"] and "bad key" in row["state"]["error"]
+
+    monkeypatch.setattr(llm, "complete_json", original)
+    assert client.post(f"{root}/director/tasks/{rid}/resume").status_code == 200
+    row = wait(client, root)
+    assert row["status"] == "review", row["state"]
+    assert "error" not in row["state"]

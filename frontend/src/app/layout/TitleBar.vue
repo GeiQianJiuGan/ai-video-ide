@@ -1,10 +1,10 @@
 <script setup lang="ts">
 /**
- * 顶部标题栏：应用身份 + 当前位置面包屑 + 全局动作（AI 导演 / 导出工程包 / 命令面板）。
+ * 顶部标题栏：应用身份 + 当前位置面包屑 + 全局动作（AI 导演 / 导出工程包 / 引导 / 命令面板）。
  *
  * 这是「应用感」的锚点：任何时候都能看出自己在哪个项目、哪个功能里。
  *
- * 右边那三颗按钮是**跨页的动作**，所以只能长在这里：
+ * 右边那几颗按钮是**跨页的动作**，所以只能长在这里：
  *   - AI 导演是右侧停靠栏（`DirectorDock`），跟着人从剧本走到流程图都不消失；
  *   - 导出工程包以前只长在项目管理页上，而打开工程之后应用级导航整排消失（两级互斥），
  *     于是「打开了工程却导不出这个工程」——它必须在工程内也有入口。
@@ -12,10 +12,13 @@
  */
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
-import { Bot, ChevronRight, Command, Film, PackagePlus } from '@lucide/vue'
+import { Bot, ChevronRight, Command, Film, GraduationCap, PackagePlus } from '@lucide/vue'
 import { featureByRoute } from '@/app/features'
+import { useDirectorStore } from '@/stores/director'
 import { useProjectStore } from '@/stores/project'
+import { useSessionStore } from '@/stores/session'
 import { useShellStore } from '@/stores/shell'
+import { useTourStore } from '@/stores/tour'
 
 const props = defineProps<{ projectId: string | null }>()
 const emit = defineEmits<{ openPalette: [] }>()
@@ -23,6 +26,30 @@ const emit = defineEmits<{ openPalette: [] }>()
 const route = useRoute()
 const proj = useProjectStore()
 const shell = useShellStore()
+const session = useSessionStore()
+const director = useDirectorStore()
+const tour = useTourStore()
+
+/**
+ * 「引导」那颗按钮。没开着时落在目录上（先挑看哪一节）；暂停着就接着走；正开着时点它
+ * 是收起来——引导圈着别处时这颗按钮在暗场后面点不到，能点到它的只有键盘。
+ */
+function toggleTour(): void {
+  if (!tour.active) tour.openMenu()
+  else if (tour.paused) tour.resume()
+  else tour.pause()
+}
+/**
+ * AI 导演那颗按钮的 tooltip。有一轮在后台跑时改口：停靠栏收起来之后，这颗按钮是唯一
+ * 还看得出「它在干活」的地方——长任务一跑几十分钟，不该要求那一栏一直开着。
+ */
+const directorTitle = computed(() => {
+  const run = director.run
+  if (!director.streaming || !run)
+    return '右侧 AI 导演：跟它说一句话，它提一份可逐条审阅的提案（按下采用之前库里什么都不会变）。这一栏跟着你换页，不会关掉'
+  const where = run.rounds ? `第 ${run.rounds} 轮` : '刚开始'
+  return `AI 导演有一轮正在后台运行（${where} · 已产出 ${run.ops} 条提案）。点开看进度；收起这一栏、换页面都不会打断它`
+})
 const feature = computed(() => featureByRoute(route.name as string | undefined))
 
 const place = computed(() => {
@@ -61,7 +88,7 @@ const projectTitle = computed(() =>
 
     <span class="text-fg-4">|</span>
 
-    <nav class="flex min-w-0 items-center gap-1">
+    <nav class="flex min-w-0 items-center gap-1" data-tour="title-place">
       <template v-if="showProject">
         <span class="text-fg-3 truncate" :class="!projectId && 'text-fg-4'" :title="projectTitle">
           {{ projectLabel }}
@@ -76,15 +103,25 @@ const projectTitle = computed(() =>
       <template v-if="projectId">
         <button
           type="button"
+          data-tour="title-director"
           class="border-line-1 hover:border-line-2 flex h-5 items-center gap-1.5 rounded-sm border px-2 text-2xs"
           :class="shell.directorOpen ? 'text-accent border-accent/50' : 'text-fg-3 hover:text-fg-1'"
-          title="右侧 AI 导演：跟它说一句话，它提一份可逐条审阅的提案（按下采用之前库里什么都不会变）。这一栏跟着你换页，不会关掉"
+          :title="directorTitle"
           @click="shell.toggleDirector()"
         >
           <Bot :size="10" />AI 导演
+          <!-- 有一轮在后台跑：停靠栏收着也看得出它在干活 -->
+          <span
+            v-if="director.streaming"
+            class="bg-accent inline-block h-1.5 w-1.5 animate-pulse rounded-full"
+            role="status"
+            aria-label="AI 导演正在后台运行"
+          />
           <kbd class="text-fg-4 font-mono">Ctrl I</kbd>
         </button>
+        <!-- 导出工程包在权限表里是管理员的事（它能把整个工程带走）：没这个权限就不摆 -->
         <button
+          v-if="session.can.host_paths"
           type="button"
           class="text-fg-3 hover:text-fg-1 border-line-1 hover:border-line-2 flex h-5 items-center gap-1.5 rounded-sm border px-2 text-2xs"
           title="把当前工程导出成一个 .aivspkg 包（先出账单再动手）。密钥与服务地址一律不进包"
@@ -93,8 +130,29 @@ const projectTitle = computed(() =>
           <PackagePlus :size="10" />导出工程
         </button>
       </template>
+      <!--
+        新手引导的常驻入口：圈出按钮一步步带着点（`features/tour/TourOverlay.vue`）。
+        它对每一位访问者都在——线上的受限访问者进不了设置页，这里是他唯一找得到引导的地方。
+      -->
       <button
         type="button"
+        data-tour="title-tour"
+        class="border-line-1 hover:border-line-2 flex h-5 items-center gap-1.5 rounded-sm border px-2 text-2xs"
+        :class="tour.active ? 'text-accent border-accent/50' : 'text-fg-3 hover:text-fg-1'"
+        :title="
+          tour.active
+            ? tour.paused
+              ? '引导暂停着，点一下接着走'
+              : '引导正开着，点一下先收起来'
+            : '新手引导：把按钮圈出来，一步一步带你用。可以从目录里直接挑一节'
+        "
+        @click="toggleTour()"
+      >
+        <GraduationCap :size="10" />引导
+      </button>
+      <button
+        type="button"
+        data-tour="title-palette"
         class="text-fg-3 hover:text-fg-1 border-line-1 hover:border-line-2 flex h-5 items-center gap-1.5 rounded-sm border px-2 text-2xs"
         title="打开命令面板，搜索并跳转到任意功能"
         @click="emit('openPalette')"

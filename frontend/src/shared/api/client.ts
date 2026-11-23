@@ -96,7 +96,12 @@ function networkError(cause: unknown): ApiError {
       code: 'NETWORK_ERROR',
       title: '无法连接后端服务',
       detail: cause instanceof Error ? cause.message : String(cause),
-      suggestions: ['确认后端进程已启动', '重启应用让 Tauri 重新拉起 sidecar'],
+      // 两种部署各给一条出路：这一层不知道自己跑在桌面壳里还是浏览器里连着线上服务，
+      // 只说「重启桌面应用」的话，线上的访问者照着做什么都不会发生。
+      suggestions: [
+        '桌面版 / 本机：确认后端进程已启动，或重启应用让它重新拉起后端',
+        '线上部署：检查网络后刷新页面；持续如此请联系部署管理员',
+      ],
       related_ids: {},
     },
     0,
@@ -119,7 +124,7 @@ function offContractError(status: number, text: string): ApiError {
       detail: `HTTP ${status}${text ? `：${text.slice(0, 300)}` : '（响应为空）'}`,
       suggestions: [
         '确认后端进程还活着（开发期：cd backend && AIVS_PORT=8765 python -m app.main）',
-        '若是桌面版，重启应用让 Tauri 重新拉起 sidecar',
+        '桌面版：重启应用让它重新拉起后端；线上部署：稍后刷新，持续如此请联系部署管理员',
         '后端确实在跑却仍报这个，看后端日志里同一时刻的堆栈',
       ],
       related_ids: {},
@@ -297,13 +302,21 @@ export function saveBlob(blob: Blob, filename: string): void {
 export interface StreamEvent {
   event: string
   data: unknown
+  /**
+   * 帧上的 `id:`（没给就是空串）。后台运行的事件流用它当序号：断线重连时把最后收到的
+   * 那个带回去，就只收之后的。
+   */
+  id: string
 }
 
 /**
- * POST 一个 SSE 流，逐条 yield 事件。
+ * 开一个 SSE 流，逐条 yield 事件。默认 POST；`method: 'GET'` 时不带 body
+ * （订阅一轮后台运行的事件是只读的 GET——后端对改写类请求整程持着工程级的锁，
+ * 一条要开几十分钟的流不该占着它）。
  *
- * **刻意不用 `EventSource`**：它只会 GET，而且带不了 `X-AIVS-Token`（Tauri 里握手是
- * 必须的）。所以走 `fetch` + ReadableStream，自己按空行切帧。
+ * **刻意不用 `EventSource`**：它带不了 `X-AIVS-Token`（Tauri 里握手是必须的），
+ * 而且断了会自己重连、重连时从哪儿续由不得我们。所以走 `fetch` + ReadableStream，
+ * 自己按空行切帧。
  *
  * 三条与 `request()` 一致的规矩：
  *   1. **开流之前的失败仍是 `ApiError`**——后端把「消息是空的 / LLM 没配 / 工程没打开」
@@ -317,19 +330,18 @@ async function* streamRequest(
   path: string,
   body: unknown,
   signal?: AbortSignal,
+  method: 'POST' | 'GET' = 'POST',
 ): AsyncGenerator<StreamEvent> {
-  const headers: Record<string, string> = {
-    Accept: 'text/event-stream',
-    'Content-Type': 'application/json',
-  }
+  const headers: Record<string, string> = { Accept: 'text/event-stream' }
+  if (method === 'POST') headers['Content-Type'] = 'application/json'
   if (endpoint.token) headers['X-AIVS-Token'] = endpoint.token
 
   let resp: Response
   try {
     resp = await fetch(`${endpoint.baseUrl}${path}`, {
-      method: 'POST',
+      method,
       headers,
-      body: JSON.stringify(body ?? {}),
+      body: method === 'POST' ? JSON.stringify(body ?? {}) : undefined,
       signal,
     })
   } catch (cause) {
@@ -377,18 +389,20 @@ async function* streamRequest(
   }
 }
 
-/** 一帧文本 → `{event, data}`。读不懂的帧丢掉（心跳注释、空帧都走这条）。 */
+/** 一帧文本 → `{event, data, id}`。读不懂的帧丢掉（心跳注释、空帧都走这条）。 */
 function parseFrame(frame: string): StreamEvent | null {
   let name = ''
+  let id = ''
   const data: string[] = []
   for (const raw of frame.split('\n')) {
     const line = raw.replace(/\r$/, '')
     if (line.startsWith('event:')) name = line.slice(6).trim()
+    else if (line.startsWith('id:')) id = line.slice(3).trim()
     else if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''))
   }
   if (!name || !data.length) return null
   try {
-    return { event: name, data: JSON.parse(data.join('\n')) }
+    return { event: name, data: JSON.parse(data.join('\n')), id }
   } catch {
     return null
   }

@@ -18299,7 +18299,7 @@
           "director"
         ],
         "summary": "Chat Stream",
-        "description": "产出提案，边跑边吐。**和不流式那条落的是同一份记录，业务数据照旧一行不动。**\n\n先 `await stream_precheck()`：消息空的 / LLM 没配 / 工程没打开都在开流之前抛，\n前端拿到的是正常的 JSON 四要素错误。开流之后的失败才走 `error` 事件——\n`done` 与 `error` 互斥且必有其一。\n\n两个头是给中间那层代理的：`no-cache` 不许缓存，`X-Accel-Buffering: no` 让 nginx\n别攒着一起发（攒着就等于不流式了）。",
+        "description": "兼容路径：起一轮并一路跟到底。**和不流式那条落的是同一份记录，业务数据照旧一行不动。**\n\n那一轮先起来再开流：消息空的 / LLM 没配 / 工程没打开 / 已经有一轮在跑，都在 200 之前抛，\n前端拿到的是正常的 JSON 四要素错误。开流之后的失败才走 `error` 事件——\n`done` 与 `error` 互斥且必有其一。\n\n**这条连接断了那一轮就停下**（已经产出的照旧落成记录）。要「断了还接着跑」，\n用下面的 `POST /director/runs` + `GET /director/runs/{id}/events`。",
         "operationId": "chat_stream_api_v1_projects__pid__director_chat_stream_post",
         "parameters": [
           {
@@ -18347,6 +18347,261 @@
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "凭证无效或缺失"
+          },
+          "403": {
+            "description": "权限或项目范围不足"
+          }
+        },
+        "x-required-scopes": [
+          "admin"
+        ],
+        "x-project-scoped": true,
+        "security": [
+          {
+            "ApiKeyBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/projects/{pid}/director/runs": {
+      "post": {
+        "tags": [
+          "director"
+        ],
+        "summary": "Start Run",
+        "description": "说一句话，起一轮**后台**协作，立刻返回 `{run, turn}`。业务数据一行不动。\n\n那一轮不绑在这条请求上：之后用 `GET …/runs/{id}/events` 订阅它的事件，\n断了随时回来续看；`GET /director` 的 `run` 块说的是「现在有没有一轮在跑」。",
+        "operationId": "start_run_api_v1_projects__pid__director_runs_post",
+        "parameters": [
+          {
+            "name": "pid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Pid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "最近读取响应的项目 ETag；不匹配返回 412。"
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "description": "同一 Key 内唯一；完全相同请求可重放结果，内容不同返回 409。"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Start Run Api V1 Projects  Pid  Director Runs Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "凭证无效或缺失"
+          },
+          "403": {
+            "description": "权限或项目范围不足"
+          }
+        },
+        "x-required-scopes": [
+          "admin"
+        ],
+        "x-project-scoped": true,
+        "security": [
+          {
+            "ApiKeyBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/projects/{pid}/director/runs/{rid}/events": {
+      "get": {
+        "tags": [
+          "director"
+        ],
+        "summary": "Run Events",
+        "description": "订阅一轮的事件（SSE）：先回放 `after` 之后已经发生的，再跟着直播到收尾。\n\n**刻意是 GET**：它只读，不该像改写请求那样整程持着工程级的锁——这条流会开很久。\n断开这条连接**不会**停下那一轮（要停走 `POST …/stop`）。",
+        "operationId": "run_events_api_v1_projects__pid__director_runs__rid__events_get",
+        "parameters": [
+          {
+            "name": "pid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Pid"
+            }
+          },
+          {
+            "name": "rid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Rid"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "只要序号在它之后的事件；续看时带上",
+              "default": 0,
+              "title": "After"
+            },
+            "description": "只要序号在它之后的事件；续看时带上"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "凭证无效或缺失"
+          },
+          "403": {
+            "description": "权限或项目范围不足"
+          }
+        },
+        "x-required-scopes": [
+          "admin"
+        ],
+        "x-project-scoped": true,
+        "security": [
+          {
+            "ApiKeyBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/projects/{pid}/director/runs/{rid}/stop": {
+      "post": {
+        "tags": [
+          "director"
+        ],
+        "summary": "Stop Run",
+        "description": "停下一轮。已经说过的话与攒出的提案先落成记录再收尾；幂等，不为「它刚好跑完了」报错。",
+        "operationId": "stop_run_api_v1_projects__pid__director_runs__rid__stop_post",
+        "parameters": [
+          {
+            "name": "pid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Pid"
+            }
+          },
+          {
+            "name": "rid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Rid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "最近读取响应的项目 ETag；不匹配返回 412。"
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "description": "同一 Key 内唯一；完全相同请求可重放结果，内容不同返回 409。"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Stop Run Api V1 Projects  Pid  Director Runs  Rid  Stop Post"
+                }
               }
             }
           },

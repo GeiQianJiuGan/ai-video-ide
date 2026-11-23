@@ -355,12 +355,12 @@ def test_the_preset_route_names_which_preset_is_missing(client: TestClient, pid:
     assert err["title"] == "还没有选生成预设"
     assert any("概览页" in s for s in err["suggestions"])
     assert any("设置页" in s for s in err["suggestions"]), "跟随设置页那条出路也要写出来"
-    assert any("设为 R2V 默认" in s for s in err["suggestions"]), (
+    assert any("「普通镜头」那一行" in s for s in err["suggestions"]), (
         "「去哪儿设那份默认」要点名到角色：只说「选一份默认预设」的话，用户在共用那一格里"
         "配了一份 R2V 图，首尾帧照旧报同一句错"
     )
     flf_err = four_elements(caps["first_last_frame"]["issues"][0])
-    assert any("设为首尾帧默认" in s for s in flf_err["suggestions"])
+    assert any("「衔接与转场」那一行" in s for s in flf_err["suggestions"])
 
     # 只标了 AIVS_PROMPT 的那种图：普通镜头能跑，补转场跑不了
     name = write_preset("只有提示词", preset_graph(flf=False))

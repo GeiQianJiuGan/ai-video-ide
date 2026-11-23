@@ -80,3 +80,85 @@ describe('API 错误契约', () => {
     })
   })
 })
+
+/** 把几段文字当成一条分片到达的响应体。 */
+function chunked(parts: string[], init: ResponseInit = {}): Response {
+  const encoder = new TextEncoder()
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const part of parts) controller.enqueue(encoder.encode(part))
+      controller.close()
+    },
+  })
+  return new Response(body, { status: 200, ...init })
+}
+
+describe('SSE 事件流', () => {
+  it('GET 订阅不带 body，帧上的 id 原样带回，心跳注释不算事件', async () => {
+    const fetcher = vi
+      .fn()
+      .mockResolvedValue(
+        chunked([
+          'id: 3\nevent: delta\ndata: {"text":"先看',
+          '现状"}\n\n: ping\n\n',
+          'id: 4\nevent: done\ndata: {"ops":[]}\n\n',
+        ]),
+      )
+    vi.stubGlobal('fetch', fetcher)
+
+    const seen = []
+    for await (const frame of api.stream(
+      '/projects/p/director/runs/r/events?after=2',
+      undefined,
+      undefined,
+      'GET',
+    ))
+      seen.push(frame)
+
+    expect(seen).toEqual([
+      { event: 'delta', data: { text: '先看现状' }, id: '3' },
+      { event: 'done', data: { ops: [] }, id: '4' },
+    ])
+    const init = fetcher.mock.calls[0]?.[1] as RequestInit
+    expect(init.method).toBe('GET')
+    expect(init.body).toBeUndefined()
+    expect(init.headers).toMatchObject({
+      Accept: 'text/event-stream',
+      'X-AIVS-Token': 'test-token',
+    })
+    expect(init.headers).not.toHaveProperty('Content-Type')
+  })
+
+  it('POST 流照旧带 JSON body；没有 id 的帧 id 是空串', async () => {
+    const fetcher = vi.fn().mockResolvedValue(chunked(['event: op\ndata: {"op":"add_scene"}\n\n']))
+    vi.stubGlobal('fetch', fetcher)
+
+    const seen = []
+    for await (const frame of api.stream('/projects/p/director/chat/stream', { message: '加一幕' }))
+      seen.push(frame)
+
+    expect(seen).toEqual([{ event: 'op', data: { op: 'add_scene' }, id: '' }])
+    const init = fetcher.mock.calls[0]?.[1] as RequestInit
+    expect(init.method).toBe('POST')
+    expect(init.body).toBe(JSON.stringify({ message: '加一幕' }))
+  })
+
+  it('开流之前的失败仍是四要素 ApiError', async () => {
+    const payload: ErrorPayload = {
+      code: 'NOT_FOUND',
+      title: '这一轮协作已经不在了',
+      detail: 'run_id = drn_x',
+      suggestions: ['刷新协作栏'],
+      related_ids: { run_id: 'drn_x' },
+    }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: payload }), { status: 404 })),
+    )
+    const stream = api.stream('/projects/p/director/runs/drn_x/events', undefined, undefined, 'GET')
+    await expect(stream.next()).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+      relatedIds: { run_id: 'drn_x' },
+    })
+  })
+})

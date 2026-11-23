@@ -28,24 +28,21 @@ import {
   RefreshCw,
   RotateCcw,
   Save,
-  Trash2,
-  Upload,
 } from '@lucide/vue'
 import AppPanel from '@/shared/ui/AppPanel.vue'
 import AppButton from '@/shared/ui/AppButton.vue'
 import AppBadge from '@/shared/ui/AppBadge.vue'
 import ErrorPanel from '@/shared/ui/ErrorPanel.vue'
 import StatusDot from '@/shared/ui/StatusDot.vue'
-import PresetDefaultBadges from '@/shared/ui/PresetDefaultBadges.vue'
-import PresetDefaultButtons from '@/shared/ui/PresetDefaultButtons.vue'
+import PresetDefaults from '@/shared/ui/PresetDefaults.vue'
 import { SOURCE_LABEL, type SettingField, type SettingGroup } from '@/shared/api/settings'
 import { useSettingsStore } from '@/stores/settings'
-import { useOnboardingStore } from '@/stores/onboarding'
 import { useSystemStore } from '@/stores/system'
+import { useTourStore } from '@/stores/tour'
 
 const cfg = useSettingsStore()
-const wiz = useOnboardingStore()
 const sys = useSystemStore()
+const tour = useTourStore()
 
 const DEP_TITLE: Record<string, string> = {
   ffmpeg: 'FFmpeg — 抽帧 / 代理转码 / 导出',
@@ -63,7 +60,7 @@ const GROUP_HINT: Record<string, string> = {
     '角色四视图 / 地点参考图 / 道具图 / 镜头首末帧候选走这一族。不配也行——素材图照旧可以手动上传，只是 AI 那条「顺带出一张图」会跳过并说明原因。',
   comfy: 'comfy_preset 方式下的目标地址，同时也是节点探测与状态栏用的那一个。',
   director:
-    '这几项只改「谁按下那一下」：写工具照旧永不落库，落库照旧走同一份实现。免确认开着时协作栏产出的提案在同一个请求里直接落库（右栏不再有待审的卡），「一键全流程」也要它开着才能跑。',
+    '前几项只改「谁按下那一下」：写工具照旧永不落库，落库照旧走同一份实现。免确认开着时协作栏产出的提案在同一个请求里直接落库（右栏不再有待审的卡），「一键全流程」也要它开着才能跑。后两项管长任务：一轮最多往返几次、发给模型的对话最多多长——超了会把早先几轮折成一份进度摘要，不会让任务断掉。',
   scene: '一幕里挂多少个人物 / 地点小节点的上限。prompt 是必填的那一个，不受它限制。',
   runtime: '并发数与 FFmpeg。FFmpeg 留空或裸名字表示用应用自带的那份。',
 }
@@ -80,16 +77,13 @@ const PROBE_OF: Record<string, 'llm' | 'video' | 'image'> = {
  * 面板标题也读这张表——两处各写一份的话，改了标题菜单里指的还是旧名字。
  */
 const EXTRA_TITLE = {
-  presets: '生成预设（ComfyUI 图）',
+  presets: '默认预设（每种用途用哪一份图）',
   deps: '外部依赖',
   advanced: '高级路径',
   events: '实时事件（最近 200 条）',
 } as const
 
 const advanced = ref(false)
-const presetName = ref('')
-const presetText = ref('')
-const fileInput = ref<HTMLInputElement | null>(null)
 
 /**
  * 左栏那一级菜单。设置已经十几块面板，靠滚轮找「出图那一族在哪」是在碰运气。
@@ -110,8 +104,11 @@ const scroller = ref<HTMLElement | null>(null)
 const sectionEls = ref<Record<string, HTMLElement | null>>({})
 const active = ref('')
 
+/** 还有字段可填的那几组。整组都归别处管的（二次处理只有一份预设）不画一块空面板。 */
+const groups = computed<SettingGroup[]>(() => cfg.groups.filter((g) => cfg.fieldsOf(g.id).length))
+
 const sections = computed<SettingGroup[]>(() => [
-  ...cfg.groups,
+  ...groups.value,
   ...Object.entries(EXTRA_TITLE).map(([id, title]) => ({ id, title })),
 ])
 
@@ -209,22 +206,6 @@ function fetchTitle(field: SettingField): string {
 function fillBuiltin(field: SettingField): void {
   cfg.draft[field.key] = field.builtin
 }
-
-async function onPickPreset(ev: Event): Promise<void> {
-  const input = ev.target as HTMLInputElement
-  const file = input.files?.[0]
-  input.value = ''
-  if (file) await cfg.uploadPreset(file).catch(() => {})
-}
-
-async function pastePreset(): Promise<void> {
-  if (!presetName.value.trim() || !presetText.value.trim()) return
-  await cfg.savePreset(presetName.value.trim(), presetText.value).catch(() => {})
-  if (!cfg.lastError) {
-    presetName.value = ''
-    presetText.value = ''
-  }
-}
 </script>
 <template>
   <div class="flex min-h-0 flex-1">
@@ -232,7 +213,11 @@ async function pastePreset(): Promise<void> {
       一级菜单：**只跳转，不切换视图**（面板照旧全部渲染，理由见 script 里 `sections` 那段）。
       项与标题全部来自 `sections`，这一栏里一个分组名都不写死。
     -->
-    <nav class="border-line-1 bg-base-1 flex w-44 shrink-0 flex-col overflow-y-auto border-r">
+    <!-- 这一页里的 `data-tour` 是新手引导圈按钮用的锚点（`features/tour/chapters.ts`） -->
+    <nav
+      class="border-line-1 bg-base-1 flex w-44 shrink-0 flex-col overflow-y-auto border-r"
+      data-tour="settings-nav"
+    >
       <span class="text-fg-4 border-line-1 shrink-0 border-b px-2 py-1 text-2xs">设置分区</span>
       <button
         v-for="sec in sections"
@@ -262,23 +247,24 @@ async function pastePreset(): Promise<void> {
     >
       <ErrorPanel :error="cfg.lastError" class="mb-2" @dismiss="cfg.clearError()" />
 
-      <!-- 引导的第二个入口（第一个是命令面板）：这一页就是它第三步教人填的地方 -->
+      <!-- 引导的入口之一（另两个是标题栏与命令面板）：直接从讲这一页的那一节开始 -->
       <div class="border-line-1 bg-base-1 mb-2 flex items-center gap-2 border px-3 py-2">
         <span class="text-fg-3 min-w-0 flex-1 text-2xs leading-relaxed">
-          不确定这些字段该怎么填？新手引导会带你走一遍：演示工程 → 连上生成服务 → 绑定预设或 API →
-          每个功能干什么。
+          不确定先配哪几项？新手引导会把这一页上要动的地方一个个圈出来：视频生成 → LLM → 保存 →
+          默认预设。
         </span>
-        <AppButton size="sm" @click="wiz.reopen()">
-          <GraduationCap :size="10" />重新打开新手引导
+        <AppButton size="sm" @click="tour.goChapter('service', 'settings-nav')">
+          <GraduationCap :size="10" />圈给我看
         </AppButton>
       </div>
 
       <!-- 可写配置：一组一块 -->
       <AppPanel
-        v-for="group in cfg.groups"
+        v-for="group in groups"
         :key="group.id"
         :ref="(el) => setSection(group.id, el)"
         :title="group.title"
+        :data-tour="`settings-${group.id}`"
         class="mb-2"
       >
         <template #actions>
@@ -532,7 +518,7 @@ async function pastePreset(): Promise<void> {
         </div>
       </AppPanel>
 
-      <div class="mb-2 flex items-center gap-2">
+      <div class="mb-2 flex items-center gap-2" data-tour="settings-save">
         <AppButton variant="primary" :disabled="!cfg.dirty || cfg.busy" @click="cfg.save()">
           <Save :size="11" />保存{{ cfg.dirty ? `（${cfg.dirtyKeys.length} 项）` : '' }}
         </AppButton>
@@ -541,118 +527,23 @@ async function pastePreset(): Promise<void> {
         </AppButton>
         <span class="text-fg-4 truncate font-mono text-2xs">{{ cfg.path }}</span>
       </div>
-      <!-- ComfyUI 预设：模型端那份图的本地副本 -->
-      <AppPanel :ref="(el) => setSection('presets', el)" :title="EXTRA_TITLE.presets" class="mb-2">
+      <!--
+        默认预设：每种用途用哪一份图。**与「预设 Workflow」页是同一个组件**——以前这里是
+        六个手填预设名的文本框（散在视频 / 音源 / 图片 / 二次处理四组里）外加底部一份带
+        「设为…默认」按钮的清单，同一件事在一页里出现两遍。上传与管理图在那一页。
+      -->
+      <AppPanel
+        :ref="(el) => setSection('presets', el)"
+        :title="EXTRA_TITLE.presets"
+        class="mb-2"
+        data-tour="settings-presets"
+      >
         <template #actions>
           <AppButton size="sm" variant="ghost" @click="cfg.loadPresets()">
             <RefreshCw :size="10" />刷新
           </AppButton>
-          <AppButton size="sm" variant="primary" :disabled="cfg.busy" @click="fileInput?.click()">
-            <Upload :size="10" />上传 API 格式 json
-          </AppButton>
-          <input ref="fileInput" type="file" accept=".json" class="hidden" @change="onPickPreset" />
         </template>
-
-        <ul v-if="cfg.presets" class="text-fg-4 border-line-1 border-b px-3 py-1.5 text-2xs">
-          <li v-for="line in cfg.presets.how_to" :key="line">· {{ line }}</li>
-        </ul>
-
-        <ul class="divide-line-1 divide-y">
-          <li v-for="row in cfg.presets?.items ?? []" :key="row.name" class="px-3 py-1.5">
-            <div class="flex flex-wrap items-center gap-2">
-              <StatusDot :status="row.ready ? 'completed' : 'failed'" />
-              <span class="text-fg-1 text-xs">{{ row.name }}</span>
-              <!--
-              「这一份现在是哪几种默认」：四种角色（R2V / 首尾帧 / 共用 / 出图）都画——这一页
-              没有分栏，所以不传 `column`。徽标与按钮都读 `shared/lib/presets.ts` 那张表，
-              与最外层的「预设 Workflow」页说的是同一句话。
-            -->
-              <PresetDefaultBadges :row="row" />
-              <!-- 参考图槽位数：0 个也能生成，但角色表喂不进去，所以标出来而不是藏起来 -->
-              <AppBadge v-if="row.ready" :tone="row.ref_slots ? 'neutral' : 'warn'">
-                参考图 {{ row.ref_slots }} 槽
-              </AppBadge>
-              <!--
-              参考视频 / 参考音频反过来：**0 是常态**，只在真标了槽位时画。
-              给每份预设都挂一个「参考音频 0 槽」会把「参考图 0 槽」那个真问题埋掉。
-            -->
-              <AppBadge v-if="row.ready && row.ref_video_slots" tone="neutral">
-                参考视频 {{ row.ref_video_slots }} 槽
-              </AppBadge>
-              <AppBadge v-if="row.ready && row.ref_audio_slots" tone="neutral">
-                参考音频 {{ row.ref_audio_slots }} 槽
-              </AppBadge>
-              <!--
-              **这份图是出图那一份**（图里标了 AIVS_IMAGE）。从入口标题分不出 T2I 与 R2V
-              （两边都是 AIVS_PROMPT / AIVS_NEGATIVE / AIVS_SEED），所以只有这个声明说得清；
-              标了它之后后端已经把它从 R2V / 首尾帧的候选里撤掉，这里只把结论标出来。
-            -->
-              <AppBadge v-if="row.t2i_ready" tone="ok">T2I 出图</AppBadge>
-              <AppBadge v-if="row.declares_image && !row.prompt_ok" tone="fail">
-                缺 AIVS_PROMPT
-              </AppBadge>
-              <span class="text-fg-4 min-w-0 flex-1 truncate text-2xs">
-                {{ row.ready ? (row.found ?? []).join(' · ') : row.impact }}
-              </span>
-              <!--
-              四颗「设为…默认 / 取消…默认」全部来自共用件，这一页一条判断都不写。以前这里是两颗
-              内联按钮（「设为默认」＋一颗被 `wants_preset` 用 `v-if` 挡着的「设为出图默认」），
-              于是：应用级默认从一格变成三格之后这里画不出按角色那两项；而默认协议是 `none`
-              （`wants_preset=false`），出图那颗在全新装的机器上根本不出现——「不能设置默认出图
-              预设」就是这么来的。共用件照旧显示它、把「暂时用不上」写进 tooltip（硬约束 4）。
-            -->
-              <PresetDefaultButtons :row="row" />
-              <AppButton
-                size="sm"
-                variant="danger"
-                :disabled="cfg.busy"
-                @click="cfg.removePreset(row.name)"
-              >
-                <Trash2 :size="10" />
-              </AppButton>
-            </div>
-            <!-- 「人物形象跑偏」的原因常常就在这一句里，文案由后端给 -->
-            <p
-              v-if="row.ready && row.ref_hint"
-              class="mt-0.5 pl-4 text-2xs"
-              :class="row.ref_slots ? 'text-fg-4' : 'text-st-failed'"
-            >
-              {{ row.ref_hint }}
-            </p>
-          </li>
-          <li v-if="!(cfg.presets?.items ?? []).length" class="text-fg-4 px-3 py-2 text-2xs">
-            还没有预设。从 ComfyUI 里用「Save (API
-            Format)」导出一份，入口节点的标题按上面的约定改好再上传。
-          </li>
-        </ul>
-
-        <div class="border-line-1 space-y-1 border-t p-2">
-          <input
-            v-model="presetName"
-            placeholder="预设名，例如 wan-i2v-快速"
-            class="border-line-1 bg-base-2 text-fg-1 placeholder:text-fg-4 focus:border-accent/60 h-5 w-full border px-1.5 text-2xs outline-none"
-          />
-          <textarea
-            v-model="presetText"
-            rows="3"
-            placeholder="也可以直接粘贴 API 格式 json"
-            class="border-line-1 bg-base-2 text-fg-1 placeholder:text-fg-4 focus:border-accent/60 w-full border px-1.5 py-1 font-mono text-2xs outline-none"
-          ></textarea>
-          <AppButton
-            size="sm"
-            :disabled="!presetName.trim() || !presetText.trim() || cfg.busy"
-            :title="
-              !presetName.trim()
-                ? '先给这份图起个名字——之后在 provider 设置里按名字选它'
-                : !presetText.trim()
-                  ? '把 ComfyUI 导出的 API 格式 json 粘进下面那个框'
-                  : '把这份图存进应用级预设目录'
-            "
-            @click="pastePreset()"
-          >
-            保存这份图
-          </AppButton>
-        </div>
+        <PresetDefaults link />
       </AppPanel>
 
       <AppPanel :ref="(el) => setSection('deps', el)" :title="EXTRA_TITLE.deps">

@@ -15,13 +15,13 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { ApiError } from '@/shared/api/client'
-import { PRESET_DEFAULT_ROLES } from '@/shared/lib/presets'
 import {
   settingsApi,
   type ImageProtocolRow,
   type LlmProtocolRow,
   type ModelListing,
   type PresetListing,
+  type PresetPurpose,
   type ProbeResult,
   type SettingField,
   type SettingsPatch,
@@ -98,8 +98,12 @@ export const useSettingsStore = defineStore('settings', () => {
     Object.fromEntries(fields.value.map((f) => [f.key, f])),
   )
 
+  /**
+   * 这一组里要画成输入框的字段。**`managed` 的不算**——那几项归专门的界面管
+   * （六个「用哪一份预设」的键在「默认预设」那张表上），再画一遍就是同一件事两个入口。
+   */
   function fieldsOf(group: string): SettingField[] {
-    return fields.value.filter((f) => f.group === group)
+    return fields.value.filter((f) => f.group === group && !f.managed)
   }
 
   /** 这一项的草稿与已保存值是否不同——决定「保存」提交哪些键、UI 上标不标「未保存」。 */
@@ -256,19 +260,37 @@ export const useSettingsStore = defineStore('settings', () => {
   }
 
   /**
+   * 「默认预设」那张表上给一种用途选一份图（空串 = 清掉这一行）。**改完立刻生效。**
+   *
+   * 一次 PATCH 把这一行的键写上、把它声明要一并清掉的老格子（`clears`）清掉——旧版的
+   * 「R2V 单独默认」排在共用那一格前面，不清的话在这一行选了新的也不生效。
+   */
+  async function setPurpose(row: PresetPurpose, name: string): Promise<void> {
+    const patch: SettingsPatch = { [row.key]: name || null }
+    for (const key of row.clears) patch[key] = null
+    await guarded(async () => {
+      absorb(await settingsApi.patch(patch))
+      savedAt.value = new Date().toISOString()
+      await loadPresets()
+    })
+  }
+
+  /**
    * 删一份预设图，顺手把指着它的那几个应用级默认清掉。
    *
-   * 键从 `PRESET_DEFAULT_ROLES` 读（前端那张唯一的表），**不在这里另抄一份**：这里以前只清
-   * `video.preset` / `image.preset` 两格，于是应用级默认从一格变成三格之后，删掉一份图会留下
-   * 一个指着不存在的名字的 `video.r2v_preset`——按下生成才报「预设不存在」，而设置里看着是配好的。
+   * 键从字段自己的 `managed` 读（后端标的「归默认预设那张表管」），**不在这里另抄一份**：
+   * 删掉一份图却留下一个指着不存在的名字的默认，按下生成才报「预设不存在」，而界面上看着
+   * 是配好的。
    */
   async function removePreset(name: string): Promise<void> {
     await guarded(async () => {
       await settingsApi.removePreset(name)
-      await loadPresets()
-      for (const role of PRESET_DEFAULT_ROLES) {
-        if (byKey.value[role.key]?.value === name) await clear(role.key)
+      const patch: SettingsPatch = {}
+      for (const field of fields.value) {
+        if (field.managed === 'presets' && field.value === name) patch[field.key] = null
       }
+      if (Object.keys(patch).length) absorb(await settingsApi.patch(patch))
+      await loadPresets()
     })
   }
 
@@ -301,6 +323,7 @@ export const useSettingsStore = defineStore('settings', () => {
     loadPresets,
     save,
     setOne,
+    setPurpose,
     clear,
     probe,
     fetchOptions,

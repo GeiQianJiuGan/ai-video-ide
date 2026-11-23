@@ -1,13 +1,19 @@
 /**
- * 新手引导 store：向导的开合 + 状态文件的读写 + 演示工程。
+ * 新手引导在后端的那份状态（`onboarding.json`）+ 演示工程。
  *
- * 两件事刻意留在这里而不是组件里：
+ * **引导本身已经换成「圈按钮」的那一套**（`features/tour/` + `stores/tour.ts`）。这个 store
+ * 现在只给它两样东西：
  *
- *   1. **步骤记在后端**（`PATCH /onboarding`），所以中途关掉再打开接着走；
- *      组件只管画当前那一步。
- *   2. **失败不吞**——每个动作把 ApiError 留在 `lastError` 里，向导原样显示 suggestions。
+ *   1. **要不要自动弹**（`shouldAutoOpen`：首次运行且没走完也没跳过），以及走完 / 退出时
+ *      写回去的 `complete()` / `skip()`。接口没变，还是 `GET / PATCH /onboarding`；
+ *   2. **演示工程**的账单与落地（`loadPlan` / `createDemo`），弹窗在
+ *      `features/onboarding/DemoProjectDialog.vue`。
  *
- * `open` 与状态文件无关：向导关掉不等于走完了，所以它只是本地开合。
+ * **失败不吞**——每个动作把 ApiError 留在 `lastError` 里，界面原样显示 suggestions。
+ *
+ * 下面 `open` / `steps` / `step` / `setStep` / `next` / `prev` / `reopen` 这一组是原来那个
+ * 五步弹窗向导（`OnboardingWizard.vue` 与 `steps/`）用的。向导已经不挂载了，这一组只是
+ * 让那几个还留在仓库里的文件照旧编译得过；它们删掉的时候这一组一起删。
  */
 
 import { defineStore } from 'pinia'

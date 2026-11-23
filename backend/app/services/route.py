@@ -231,8 +231,8 @@ def preset_error(name: str | None, capability: str) -> AppError:
     which = "首尾帧 / FL2VA" if role == "flf" else "R2V"
     # 「去哪儿设那份默认」**点名到角色**：应用级默认不再只有一格（见 `app_preset_of`），
     # 只说「选一份默认预设」的话，用户在共用那一格里配了一份 R2V 图，首尾帧照旧报同一句错。
-    # 按钮的原字在 `presets.ROLE_ACTION`（前端那张角色表的同一份字）——说成别的字，
-    # 用户在「预设 Workflow」页上就找不到那颗按钮。
+    # 那一行的名字在 `presets.ROLE_ACTION`（「默认预设」那张表的同一份字）——说成别的字，
+    # 用户在「预设 Workflow」页上就找不到那一行。
     role_default = presets.ROLE_ACTION[role]
     if not name:
         return AppError(
@@ -241,8 +241,9 @@ def preset_error(name: str | None, capability: str) -> AppError:
             f"这个工程（以及设置页）都没有指定{which}要用哪一份预设。",
             [
                 "在概览页的「这个工程怎么出片」里选一份预设",
-                f"或到「预设 Workflow」页在那份图上按「{role_default}」——不单独指定的工程会跟着它"
-                "（这几颗按钮在设置页的预设清单里也有；按角色那两项都留空时跟「设为共用默认」那份）",
+                f"或到「预设 Workflow」页，在「默认预设」的「{role_default}」那一行选一份"
+                "——不单独指定的工程会跟着它（设置页里也有同一张表；"
+                "「衔接与转场」留空时沿用「普通镜头」那一份）",
                 "预设要先在「预设 Workflow」里导入并校验通过",
             ],
             {"capability": capability, "role": role},
@@ -256,7 +257,7 @@ def preset_error(name: str | None, capability: str) -> AppError:
             f"{presets.DECLARATIONS[presets.DECLARE_IMAGE]}，所以不出现在{which}的候选里。",
             [
                 f"{which}请另选一份没标 {presets.DECLARE_IMAGE} 的预设",
-                "这份图要用在出图那条链上——到「预设 Workflow」页的「出图」那一栏按「设为出图默认」",
+                "这份图要用在出图那条链上——到「预设 Workflow」页，在「默认预设」的「出图」那一行选它",
                 f"如果它其实是出画面那份图，把节点上的 {presets.DECLARE_IMAGE} 标题去掉",
             ],
             {"preset": name, "role": role, "capability": capability, "declares_image": True},

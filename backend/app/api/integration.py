@@ -18,7 +18,7 @@ from app.persistence.models_cast import Appearance, Character
 from app.persistence.models_gen import Job
 from app.persistence.models_story import Scene, Shot
 from app.persistence.models_world import Asset, Location, LocationVariant, Prop
-from app.services.access import COOKIE, SCOPES, access, server_mode
+from app.services.access import COOKIE, SCOPES, access, profile, server_mode
 from app.services.base import as_dict, db_of, fetch
 from app.services.context import context
 from app.services.generation import generation
@@ -116,6 +116,8 @@ async def integration_capabilities(request: Request) -> dict:
         "auth": "bearer",
         "server_mode": server_mode(),
         "identity": asdict(request.state.principal),
+        #: 这位访问者能做什么（本机 IDE / 线上部署的差异只在这一块说）。界面照它画入口。
+        "profile": profile(request.state.principal),
         "scopes": sorted(SCOPES),
         "openapi": "/api/v1/integration/openapi.json",
         "operations": "/api/v1/integration/operations",

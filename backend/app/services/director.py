@@ -18,15 +18,21 @@
 只有那一处。附件本身仍不落库、不落盘、不出网；user turn 里结构化存下来只是为了气泡显示与
 历史重建，`GenerationVersion` 那侧一个字都不用改。
 
-**流式（`chat_stream()`）与不流式（`chat()`）落的是同一份记录。** 两条路都走
-`agent.collaborate()` 那一个循环，落库那几步也只有一份实现（`_persist()`）——
-于是「刷新页面提案还在」这件事不会因为走了哪条路而不一样。三条边界：
+**一轮协作是一个后台任务，不绑在哪一条连接上**（`start_run()` → `_drive()`，任务与事件日志
+归 `services/director_runs.py` 管）。长任务要跑几十分钟，而刷新页面、网络抖一下、反代掐掉
+一条安静太久的连接都是常事——以前那条 SSE 连接就是这一轮本身，连接一断几十轮的功夫全没了。
+现在界面只是它的一个订阅者：断了带着 `after` 回来续看，没人看的时候它照跑。
+不流式的 `chat()` 仍然绑在请求上（兼容路径）。两条路都走 `agent.collaborate()` 那一个循环，
+落记录那几步也只有一份实现（`_persist()`）。五条边界：
 
-  · **能先报的错先报**（`stream_precheck()`）：消息空的、LLM 没配、工程没打开，
-    这些在 SSE 的 200 头发出去之前就抛，前端拿到的是正常的 JSON 四要素错误；
-  · **半路挂了也不白干**：已经说过的话与已经攒出的提案先落成记录，再吐 `error`
-    事件——和「转满轮数」那条老规矩同一个理由；
-  · **`error` 之后没有 `done`**：两者互斥，前端收到任一个都该重拉一次历史。
+  · **能先报的错先报**（`stream_precheck()`）：消息空的、LLM 没配、工程没打开、已经有一轮
+    在跑，这些在任务起来之前就抛，前端拿到的是正常的 JSON 四要素错误；
+  · **半路挂了也不白干**：已经说过的话与已经攒出的提案先落成记录，再吐 `error` 事件；
+  · **`done` 与 `error` 互斥且必有其一**，前端收到任一个都该重拉一次历史；
+  · **没做完不是失败**：转满轮数、连续空转、被用户停下，都是 `done`（`ended` 说清是哪一种），
+    提案照旧保留——以前转满轮数是一条红色的 `LLM_INVALID_OUTPUT`，而那几十条提案明明都在；
+  · **怎么收的尾写进那条 assistant 记录**（`content.ended` / `content.error`）：后台那一轮
+    可能在没人看的时候结束，历史得自己说得清发生过什么（硬约束 4）。
 
 **免确认模式（设置项 `director.auto_apply`）改的只是「谁按下那一下」。** 开着时 `chat()` /
 `chat_stream()` 在**同一个请求里**接着调那一个 `apply()`——不是第二条写路径，写工具照旧
@@ -45,6 +51,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Any
@@ -64,6 +71,7 @@ from app.services.assets import assets
 from app.services.base import as_dict, db_of, dump_json, fetch_all, load_json
 from app.services.cast import cast
 from app.services.describe import DESC_TARGETS
+from app.services.director_runs import Run, director_runs
 from app.services.images import images
 from app.services.sequence import sequence
 from app.services.story import story
@@ -200,6 +208,22 @@ def _drop_image_prompts(ops: list[dict[str, Any]]) -> int:
     return dropped
 
 
+def _drop_tail(parts: list[str], count: int) -> None:
+    """从一串文字片段的末尾拿掉 `count` 个字（原地改）。
+
+    问模型那一下失败重试时用：那一次尝试已经写出去的字不算数（重试会把这一轮重写一遍），
+    不拿掉的话中断时落进记录的就是两份。
+    """
+    while count > 0 and parts:
+        last = parts[-1]
+        if len(last) <= count:
+            count -= len(last)
+            parts.pop()
+        else:
+            parts[-1] = last[: len(last) - count]
+            count = 0
+
+
 @dataclass(slots=True)
 class _Waiting:
     """一条等着「同一批里新建的素材」的接线。
@@ -278,6 +302,10 @@ def _split_ids(items: Any, key: str) -> tuple[list[str], list[str]]:
 
 
 class DirectorService:
+    def __init__(self) -> None:
+        #: 每个工程一把「起一轮」的锁（见 `start_run`）。只在起任务那一瞬间持有。
+        self._start_locks: dict[str, asyncio.Lock] = {}
+
     # --- 会话 ---
 
     async def history(self, pid: str) -> dict[str, Any]:
@@ -289,6 +317,9 @@ class DirectorService:
             "llm": llm.status(),
             "attach": self.attach_limits(),
             "auto": auto,
+            #: 有一轮协作正在后台跑时给它的进度（没有就是 None）。协作栏据此**接回去续看**
+            #: ——刷新页面、换一台机器打开，那一轮都还在跑，不该看起来像什么都没发生。
+            "run": director_runs.snapshot(pid),
             "note": (
                 "免确认模式开着：这一栏产出的提案会在同一个请求里直接落库。"
                 if auto["apply"]
@@ -378,8 +409,13 @@ class DirectorService:
         return {**as_dict(row), "content": content}
 
     async def clear(self, pid: str) -> None:
-        """清空这个工程的协作记录。已经落库的改动不受影响——那是库里的数据，不是聊天记录。"""
+        """清空这个工程的协作记录。已经落库的改动不受影响——那是库里的数据，不是聊天记录。
+
+        有一轮正在后台跑时**先停下它**：不然它收尾时会往刚清空的记录里再写两条，
+        「清空」就成了一句假话。
+        """
         db = db_of(pid)
+        await director_runs.stop(pid)
         rows = await fetch_all(db, DirectorTurn)
         async with db.write() as session:
             for row in rows:
@@ -405,13 +441,18 @@ class DirectorService:
         **结构化存下来**（气泡渲染成附件卡，不铺开正文），喂给模型的消息则由 `compose_message`
         把附件文字拼进提示词——组合口径只有那一处。
 
-        这是不流式那条路（兼容 + 不支持 SSE 的调用方）。流式那条见 `chat_stream()`，
-        两条共用 `_persist()` 与 `_over_limit()`。
+        这是不流式那条路（兼容 + 不支持 SSE 的调用方）：这一轮**绑在这条请求上**，
+        请求断了它就没了。协作栏走的是后台那条（`start_run()`），两条共用 `_persist()`
+        与 `_note_limit()`。
+
+        **转满轮数不再是错误**：提案照旧落成记录，返回体里 `ended` 是 `limit`
+        （空转收尾是 `stall`，参数连续损坏是 `json`，正常说完是 `done`）。
 
         **免确认模式开着时，产出的提案在这同一个请求里就落库**（`_auto_applied()`，走的还是
         `apply()` 那一份实现）。返回体里因此多 `auto_applied` / `applied` / `failed` / `count`。
         """
         text, atts = await self.stream_precheck(pid, message, attachments)
+        director_runs.require_idle(pid)
         await self._add_turn(pid, "user", {"text": text, "attachments": atts})
         history = await self._llm_history(pid)
         out = await agent.propose(
@@ -421,12 +462,16 @@ class DirectorService:
             scope=scope,
             **({"production_mode": production_mode} if production_mode else {}),
         )
+        self._note_limit(out)
         turns = await self._persist(pid, out)
         auto = await self._auto_applied(pid, out["ops"])
-        if out["over_limit"]:
-            # 提案已经落好了才报错：转够了轮数不代表这几条不能用。
-            raise self._over_limit(len(out["ops"]), auto["auto_applied"])
-        return {"turns": turns, "ops": out["ops"], "degraded": out["degraded"], **auto}
+        return {
+            "turns": turns,
+            "ops": out["ops"],
+            "degraded": out["degraded"],
+            "ended": out["ended"],
+            **auto,
+        }
 
     async def stream_precheck(
         self, pid: str, message: str, attachments: list[dict[str, Any]] | None = None
@@ -457,35 +502,114 @@ class DirectorService:
         db_of(pid)  # 工程没打开就在这里 404，别等流开了才发现
         return text, atts
 
-    async def chat_stream(
+    async def start_run(
         self,
         pid: str,
         message: str,
         scope: str = "flow",
         attachments: list[dict[str, Any]] | None = None,
         production_mode: str | None = None,
-    ) -> AsyncIterator[dict[str, Any]]:
-        """说一句话，把过程当 SSE 事件吐出来。**一行业务数据都不改。**
+    ) -> dict[str, Any]:
+        """说一句话，起一轮**后台**协作，立刻返回 `{run, turn}`。**不改任何业务数据。**
 
-        产出的是**线上形状**（`{"event": …, "data": {…}}`），`api/director.py` 只负责
-        照 SSE 的格式把它们写出去——那一层照旧极薄。事件：
+        这是协作栏走的那条路（`POST /director/runs`）。那一轮跑在后台任务里
+        （`services/director_runs.py`），不绑在这条请求上：刷新页面、断网、关掉标签页，
+        它照跑；再打开时照 `GET /director` 的 `run` 块接回去续看
+        （`GET /director/runs/{id}/events?after=…`）。
 
+        `turn` 是刚落下的那条 user 记录：前端直接接在历史后面，不用为了画出自己那句话再拉一遍。
+
+        能先报的错都在起任务之前报（`stream_precheck`）；**一个工程同一时间只跑一轮**，
+        已经有一轮在跑时是 `CONFLICT`（`director_runs.require_idle`）。
+        """
+        text, atts = await self.stream_precheck(pid, message, attachments)
+        # 「查占用 → 落 user 记录 → 起任务」之间有一次 await：两个并发请求不能都落下一条
+        # user 记录却只有一个起得来，所以这三步在同一把锁里。
+        async with self._start_locks.setdefault(pid, asyncio.Lock()):
+            director_runs.require_idle(pid)
+            turn = await self._add_turn(pid, "user", {"text": text, "attachments": atts})
+
+            def drive(run: Run) -> AsyncIterator[dict[str, Any]]:
+                return self._drive(pid, text, atts, scope, production_mode, run)
+
+            run = director_runs.launch(
+                pid, drive, message=text or str(atts[0].get("filename") or "附件"), scope=scope
+            )
+        return {"run": run.snapshot(), "turn": turn}
+
+    async def stop_run(self, pid: str, rid: str) -> dict[str, Any]:
+        """停下一轮。**停不是失败**：已经说过的话与攒出的提案先落成记录再收尾。
+
+        幂等：那一轮已经讲完、或者根本不认识这个 id，都照常返回（`run` 是它现在的样子或
+        `None`）——用户点「停」的那一下它刚好自己跑完了，不该得到一条报错。
+        """
+        db_of(pid)
+        return {"run": await director_runs.stop(pid, rid)}
+
+    async def chat_stream(self, pid: str, rid: str) -> AsyncIterator[dict[str, Any]]:
+        """跟着一轮从头看到尾，**这条连接断了就停下那一轮**。兼容路径用它
+        （`POST /director/chat/stream`：起一轮 + 一路跟到底，那条连接就是这一轮的命）。
+
+        协作栏不走这条：它用 `start_run()` + `director_runs.follow()`，断了能续。
+
+        产出的是**线上形状**（`{"seq", "event", "data"}`），`api/director.py` 只负责照 SSE 的
+        格式把它们写出去——那一层照旧极薄。事件：
+
+          · `round` `{n, limit}`                 新的一轮往返开始了；
           · `delta` `{text}`                     模型正在写的文字；
           · `tool`  `{name, phase, ok?, error?}` 一次工具调用的开始 / 结束；
           · `op`    一条提案（形状与 `chat()` 回的 `ops[]` 里那条一模一样）；
-          · `done`  `{turns, ops, degraded, rounds}`  **正常收尾**，`turns` 是刚落的记录；
+          · `retry` `{attempt, of, reason, wait, discard}`  问模型那一下瞬时失败，正在等着重试；
+          · `done`  `{turns, ops, degraded, rounds, ended, …}`  **收尾**，`turns` 是刚落的记录；
           · `error` `{error: {code, title, detail, suggestions}}`  收尾的另一种。
 
         `done` 与 `error` **互斥且必有其一**；收到任一个前端都该重拉一次历史
         （提案已经落成记录了，刷新也不丢）。
         """
-        text, atts = await self.stream_precheck(pid, message, attachments)
-        await self._add_turn(pid, "user", {"text": text, "attachments": atts})
-        history = await self._llm_history(pid)
+        finished = False
+        try:
+            async for item in director_runs.follow(pid, rid):
+                # 心跳（`ping`）也照给：这条兼容流同样可能安静好几分钟，中间那层反代
+                # 一样会把没有字节在走的连接掐掉。API 层把它写成一行 SSE 注释，不算事件。
+                yield item
+                finished = finished or item["event"] in ("done", "error")
+        finally:
+            if not finished:
+                # 连接断了。这里多半已经在一个被取消的作用域里，不能再 await——
+                # 只发出取消，落记录由那一轮自己的任务去做。
+                director_runs.cancel(pid, rid)
+
+    async def _drive(
+        self,
+        pid: str,
+        text: str,
+        atts: list[dict[str, Any]],
+        scope: str,
+        production_mode: str | None,
+        run: Run | None = None,
+    ) -> AsyncIterator[dict[str, Any]]:
+        """一轮协作从头到尾的事件流（线上形状 `{"event", "data"}`）。**一行业务数据都不改**
+        （免确认模式那一步除外，它走的还是 `apply()`）。
+
+        它是 `director_runs` 那个后台任务的事件源，**不绑在任何一条连接上**。四种收尾，
+        每一种都先把已经说过的话与攒出的提案落成记录——怎么收的尾也写进那条 assistant 记录
+        （`content.ended`），于是没人在看的时候它跑完了 / 断了，再打开照历史就说得清：
+
+          · 正常说完            → `done`；
+          · 转满轮数 / 空转收尾   → 也是 `done`（`ended` = `limit` / `stall` / `json`）。
+            **这不是失败**：提案都在，只是没做完，界面给一颗「继续」；
+          · 被停下（取消）       → `done` + `stopped: true`。停不是失败；
+          · 真的出错了           → `error`（瞬时失败已经在 agent 那一层重试过了）。
+        """
         said: list[str] = []
         ops: list[dict[str, Any]] = []
         out: dict[str, Any] = {}
+        fail: AppError | None = None
+        #: 前面几轮已经说过话时，这一轮的第一段文字前面空一行。长任务上百轮各说一句，
+        #: 不分段的话正在写的那段（以及被停下 / 中断时落进记录的那段）会连成一整坨。
+        gap = False
         try:
+            history = await self._llm_history(pid)
             async for event in agent.collaborate(
                 pid,
                 compose_message(text, atts),
@@ -495,8 +619,24 @@ class DirectorService:
             ):
                 kind = event["kind"]
                 if kind == "delta":
-                    said.append(event["text"])
-                    yield {"event": "delta", "data": {"text": event["text"]}}
+                    piece = str(event["text"])
+                    if gap and piece and not piece.startswith("\n"):
+                        piece = f"\n\n{piece}"
+                    gap = gap and not piece
+                    said.append(piece)
+                    yield {"event": "delta", "data": {"text": piece}}
+                elif kind == "round":
+                    gap = bool(said)
+                    yield {"event": "round", "data": {"n": event["n"], "limit": event["limit"]}}
+                elif kind == "retry":
+                    # 失败的那一次尝试已经写出去的字不算数：重试会把这一轮重写一遍。
+                    _drop_tail(said, int(event["discard"]))
+                    yield {
+                        "event": "retry",
+                        "data": {
+                            k: event[k] for k in ("attempt", "of", "reason", "wait", "discard")
+                        },
+                    }
                 elif kind == "tool":
                     data = {"name": event["name"], "phase": event["phase"]}
                     if event["phase"] == "done":
@@ -508,43 +648,48 @@ class DirectorService:
                     yield {"event": "op", "data": event["op"]}
                 elif kind == "result":
                     out = event["result"]
-        except AppError as exc:
-            # 半路挂了也不白干：说过的话与攒出的提案先落成记录，再把错误吐出去。
-            await self._persist(pid, self._salvage(said, ops))
-            yield {"event": "error", "data": {"error": exc.to_dict()}}
-            return
-        except Exception as exc:  # noqa: BLE001 —— 归一成四要素，绝不静默
-            log.warning("director stream failed: %s", exc)
-            await self._persist(pid, self._salvage(said, ops))
+        except asyncio.CancelledError:
+            # 被停下了（用户点「停」/ 关工程 / 应用退出）。**停不是失败**：手上的东西照样落成
+            # 记录。免确认模式开着也不在这里落库——用户喊停的意思就是别再往下写了，
+            # 那几条留在右栏等他自己决定。
+            if run is not None:
+                run.finalizing = True  # 落记录这几步不再接受第二次取消
+            turns = await self._persist(pid, self._salvage(said, ops, "stopped"))
             yield {
-                "event": "error",
+                "event": "done",
                 "data": {
-                    "error": AppError(
-                        ErrorCode.LLM_UNAVAILABLE,
-                        "这一轮中断了",
-                        f"{type(exc).__name__}: {exc}",
-                        [
-                            f"已产出的 {len(ops)} 条提案仍在右栏，可以照常审阅采用",
-                            "重试一次（多半是连接或超时）",
-                            "或在流程图上手动改——手动路径不依赖 LLM",
-                        ],
-                    ).to_dict()
+                    "turns": turns,
+                    "ops": ops,
+                    "degraded": False,
+                    "rounds": run.rounds if run is not None else 0,
+                    "ended": "stopped",
+                    "stopped": True,
+                    "auto_applied": False,
                 },
             }
             return
-        if not out:  # collaborate() 保证有 result；真没有就当作中断，绝不静默收尾
-            out = self._salvage(said, ops)
-            out["over_limit"] = True
+        except AppError as exc:
+            fail = exc
+        except Exception as exc:  # noqa: BLE001 —— 归一成四要素，绝不静默
+            log.warning("director run failed: %s", exc)
+            fail = self._interrupted(f"{type(exc).__name__}: {exc}", len(ops))
+        if fail is None and not out:
+            # collaborate() 保证有 result；真没有就当作中断，绝不静默收尾
+            fail = self._interrupted("这一轮没有等到结论就结束了。", len(ops))
+        if run is not None:
+            # 从这里起是收尾：落记录、（免确认时）落库。写到一半被掐断会只剩半截记录，
+            # 所以此后不再接受取消（`director_runs.cancel` 认这个标记）。
+            run.finalizing = True
+        if fail is not None:
+            # 半路挂了也不白干：说过的话与攒出的提案先落成记录，再把错误吐出去。
+            await self._persist(pid, self._salvage(said, ops, "error", fail.to_dict()))
+            yield {"event": "error", "data": {"error": fail.to_dict()}}
+            return
+        note = self._note_limit(out)
+        if note:
+            yield {"event": "delta", "data": {"text": f"\n\n{note}"}}
         turns = await self._persist(pid, out)
         auto = await self._auto_applied(pid, out["ops"])
-        if out["over_limit"]:
-            yield {
-                "event": "error",
-                "data": {
-                    "error": self._over_limit(len(out["ops"]), auto["auto_applied"]).to_dict()
-                },
-            }
-            return
         yield {
             "event": "done",
             "data": {
@@ -552,6 +697,7 @@ class DirectorService:
                 "ops": out["ops"],
                 "degraded": out["degraded"],
                 "rounds": out["rounds"],
+                "ended": out["ended"],
                 **auto,
             },
         }
@@ -576,29 +722,94 @@ class DirectorService:
         return {"auto_applied": True, **done}
 
     @staticmethod
-    def _salvage(said: list[str], ops: list[dict[str, Any]]) -> dict[str, Any]:
-        """半路中断时手里剩下的东西，拼成 `_persist()` 认的那个形状。"""
+    def _salvage(
+        said: list[str],
+        ops: list[dict[str, Any]],
+        ended: str = "error",
+        error: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """半路中断时手里剩下的东西，拼成 `_persist()` 认的那个形状。
+
+        `ended` 是怎么断的（`stopped` 被停下 / `error` 出错了），`error` 是出错时的四要素
+        ——都会写进那条 assistant 记录，刷新之后还说得清这一轮是怎么收的尾。
+        """
         return {
             "reply": "".join(said).strip(),
             "ops": ops,
             "rounds": 0,
             "over_limit": False,
+            "ended": ended,
+            "error": error,
             "degraded": False,
         }
 
+    @staticmethod
+    def _interrupted(detail: str, count: int) -> AppError:
+        """不是模型端报的错、也不是用户喊的停——这一轮就是断了。四要素照给。"""
+        return AppError(
+            ErrorCode.LLM_UNAVAILABLE,
+            "这一轮中断了",
+            detail,
+            [
+                f"已产出的 {count} 条提案仍在右栏，可以照常审阅采用",
+                "重试一次（多半是连接或超时）",
+                "或在流程图上手动改——手动路径不依赖 LLM",
+            ],
+        )
+
+    @staticmethod
+    def _note_limit(out: dict[str, Any]) -> str:
+        """转满轮数时补在 AI 那段话最后的一句，同时写回 `out["reply"]`。没转满回空串。
+
+        **转满轮数不是失败**（以前它是一条 `LLM_INVALID_OUTPUT` 错误）：提案一条没丢，只是
+        这一趟没做完。所以它是 AI 那段话的最后一句——落进记录、刷新还在——而不是一块红色
+        的错误面板；界面照 `ended == "limit"` 给一颗「继续」。
+
+        话按免确认开没开分岔：自动落库之后还说「仍在右栏可以审阅」是句假话。
+        """
+        if out.get("ended") != "limit":
+            return ""
+        count = len(out.get("ops") or [])
+        if not count:
+            kept = ""
+        elif settings.director_auto_apply:
+            kept = f"已经产出的 {count} 条提案这就落库（免确认模式开着），到流程图上核对一下。"
+        else:
+            kept = f"已经产出的 {count} 条提案都在右栏，先采用（或丢弃）它们。"
+        note = (
+            f"已经和模型往返满 {agent.max_rounds()} 轮，先停在这里——这不是出错，只是这一趟"
+            f"还没做完。{kept}要接着做，点「继续」或者说一句「继续」。"
+        )
+        out["reply"] = f"{out.get('reply') or ''}\n\n{note}".strip()
+        return note
+
     async def _persist(self, pid: str, out: dict[str, Any]) -> list[dict[str, Any]]:
-        """把一轮的结果落成记录：AI 说的那条 + 有提案时再一条。**只有这一份实现。**"""
-        turns = [
-            await self._add_turn(
-                pid,
-                "assistant",
-                {
-                    "text": out["reply"] or "（这一轮没有说明文字，看右边的提案）",
-                    "rounds": out["rounds"],
-                    "degraded": out["degraded"],
-                },
-            )
-        ]
+        """把一轮的结果落成记录：AI 说的那条 + 有提案时再一条。**只有这一份实现。**
+
+        怎么收的尾也记在 AI 那一条上（`ended`，正常说完时不写这个键；出错时再带 `error`
+        四要素）：后台那一轮可能在没人看的时候结束，历史得自己说得清发生过什么。
+        """
+        ended = str(out.get("ended") or "done")
+        if out["reply"]:
+            text = out["reply"]
+        elif out["ops"]:
+            text = "（这一轮没有说明文字，看右边的提案）"
+        elif ended == "stopped":
+            text = "（这一轮还没开口就被停下了）"
+        elif ended == "error":
+            text = "（这一轮还没来得及说话就中断了）"
+        else:
+            text = "（这一轮没有说明文字，也没有提出改动）"
+        content: dict[str, Any] = {
+            "text": text,
+            "rounds": out["rounds"],
+            "degraded": out["degraded"],
+        }
+        if ended != "done":
+            content["ended"] = ended
+        if out.get("error"):
+            content["error"] = out["error"]
+        turns = [await self._add_turn(pid, "assistant", content)]
         if out["ops"]:
             turns.append(
                 await self._add_turn(
@@ -608,29 +819,6 @@ class DirectorService:
                 )
             )
         return turns
-
-    @staticmethod
-    def _over_limit(count: int, auto_applied: bool = False) -> AppError:
-        """转满轮数：提案已经落好了才报这个错——转够了轮数不代表这几条不能用。
-
-        第一条建议按免确认开没开分岔：自动落库之后还说「仍在右栏可以审阅」是句假话
-        （右栏那几张卡这一刻已经落进库了），用户会去点一个不存在的按钮。
-        """
-        first = (
-            f"已产出的 {count} 条提案**已经落库了**（免确认模式开着），到流程图上核对一下"
-            if auto_applied
-            else f"已产出的 {count} 条提案仍在右栏，可以照常审阅采用"
-        )
-        return AppError(
-            ErrorCode.LLM_INVALID_OUTPUT,
-            "AI 转了太多轮还没收尾",
-            f"已经跑满 {agent.max_rounds()} 轮工具调用，这一轮就此停下。",
-            [
-                first,
-                "把要求说得更具体一点再试（比如指明是哪一幕）",
-                "或直接在流程图上手动改——手动路径不依赖 LLM",
-            ],
-        )
 
     async def _llm_history(self, pid: str) -> list[dict[str, Any]]:
         """只把人说的和 AI 说的回喂给模型。提案那几条不回喂——
@@ -647,6 +835,10 @@ class DirectorService:
                 text = compose_message(text, content.get("attachments") or [])
             if text:
                 out.append({"role": row.role, "content": text})
+        # 截出来的这一段可能以 AI 的话起头（最近 N 条正好从它开始切）。Anthropic / Gemini 都
+        # 要求对话以 user 起头，开头那条孤零零的 assistant 会让第一轮直接 400——丢掉它。
+        while out and out[0]["role"] != "user":
+            out.pop(0)
         return out
 
     # --- 一键全流程（免确认模式下把四步连起来） ---
@@ -680,6 +872,7 @@ class DirectorService:
         """
         llm.require_configured()
         db_of(pid)  # 工程没打开就在这里 404，别等写到一半才发现
+        director_runs.require_idle(pid)
         self._require_auto_apply()
         want_image = settings.director_auto_image if auto_image is None else bool(auto_image)
         cap = max(1, int(settings.director_max_scenes if max_scenes is None else max_scenes))

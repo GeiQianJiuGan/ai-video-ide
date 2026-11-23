@@ -265,7 +265,8 @@ async function saveVariantField(key: keyof VariantPatch, value: string): Promise
 
     <div class="flex min-h-0 flex-1 gap-2 p-2">
       <!-- 左：地点 -->
-      <AppPanel title="地点" class="w-56 shrink-0">
+      <!-- `data-tour` 是新手引导圈按钮用的锚点（`features/tour/chapters.ts`），不参与样式与行为 -->
+      <AppPanel title="地点" class="w-56 shrink-0" data-tour="world-list">
         <EmptyState
           v-if="world.locations.length === 0"
           title="还没有地点"
@@ -298,7 +299,7 @@ async function saveVariantField(key: keyof VariantPatch, value: string): Promise
 
       <!-- 中：变体 + 参考图 -->
       <div class="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
-        <AppPanel title="变体" class="h-36 shrink-0">
+        <AppPanel title="变体" class="h-36 shrink-0" data-tour="world-variants">
           <template #actions>
             <input
               v-model="variantName"

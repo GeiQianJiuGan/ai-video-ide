@@ -71,6 +71,7 @@ const DEP_LABEL: Record<string, string> = {
 
 <template>
   <footer
+    data-tour="status-bar"
     class="bg-base-1 border-line-1 text-fg-3 flex h-statusbar shrink-0 items-center gap-3 border-t px-2 text-2xs"
   >
     <span class="flex items-center gap-1.5">
@@ -111,6 +112,7 @@ const DEP_LABEL: Record<string, string> = {
     <!-- 任务标识：控制台的入口。点一下升起任务框，再点收起 -->
     <button
       type="button"
+      data-tour="status-tasks"
       class="hover:text-fg-1 flex items-center gap-1"
       :class="taskColor"
       :title="`生成任务：${taskLabel}。点击开合底部控制台的任务框（Ctrl + \`）`"

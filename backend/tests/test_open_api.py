@@ -405,3 +405,34 @@ def test_library_download_and_force_still_require_their_own_scope(client, librar
     key = bearer(issue(["read", "delete", "library"])["key"])
     assert client.get(f"/api/v1/library/assets/{aid}/content", headers=key).content == PNG_1PX
     assert client.delete(f"/api/v1/library/assets/{aid}?force=on", headers=key).status_code == 403
+
+
+def test_profile_says_what_this_visitor_can_do(client, pid, monkeypatch):  # noqa: ANN001, ANN201
+    """本机 IDE 与线上部署的差异只在 `profile` 里说一次：界面照 `can` 画入口，不各自去猜模式。
+
+    本机回环直连 = 这台机器的主人，什么都能做；线上的受限 Key 不能碰主机路径与应用级设置——
+    这几项与权限表给的答案必须一致，不然界面会摆出一个点了就是 403 的入口。
+    """
+    local = client.get("/api/v1/integration/capabilities").json()["profile"]
+    assert local["mode"] == "local" and local["admin"] is True
+    assert all(local["can"].values()), "本机体验一个字不变"
+
+    monkeypatch.setattr(settings, "access_mode", "server")
+    key = bearer(issue(["read", "write"], [pid])["key"])
+    scoped = client.get("/api/v1/integration/capabilities", headers=key).json()["profile"]
+    assert scoped["mode"] == "server" and scoped["admin"] is False
+    assert scoped["project_ids"] == [pid]
+    can = scoped["can"]
+    assert (can["host_paths"], can["settings"], can["create_project"]) == (False, False, False)
+    assert (can["write"], can["generate"], can["delete"]) == (True, False, False)
+    # 界面说「不能」的那几件事，后端那道门也确实关着
+    assert client.get("/api/v1/settings", headers=key).status_code == 403
+    assert client.get("/api/v1/fs/roots", headers=key).status_code == 403
+    assert client.get("/api/v1/projects/recent", headers=key).status_code == 403
+    # 而它能做的那一件：按 id 列出自己被授权的项目（不带主机路径）
+    listed = client.get("/api/v1/projects", headers=key).json()["items"]
+    assert [row["id"] for row in listed] == [pid] and "dir" not in listed[0]
+
+    admin = bearer(issue(["admin"])["key"])
+    full = client.get("/api/v1/integration/capabilities", headers=admin).json()["profile"]
+    assert full["mode"] == "server" and all(full["can"].values())

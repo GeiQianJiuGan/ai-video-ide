@@ -47,6 +47,9 @@ PREFIX = {
     #: 镜头之间的衔接（同一幕内相邻两镜之间要不要补一段转场）
     "shot_link": "slk",
     "director_turn": "dtn",
+    #: 协作栏的一轮后台运行（`services/director_runs.py`）。只活在内存里，不是任何一张表的
+    #: 主键——前端拿它续看 / 停下那一轮。
+    "director_run": "drn",
     # --- 导入导出包（工程 / 一幕的设定，manifest 里的 package_id）---
     #: 只出现在包清单里，不是任何一张表的主键——导入时用它给资产的 meta 记出处。
     "package": "pkg",

@@ -775,8 +775,10 @@ function cancelDrop(): void {
       class="border-line-1 bg-base-1 flex min-h-row shrink-0 flex-wrap items-center gap-1.5 border-b px-2 py-1"
     >
       <span class="text-fg-4 text-2xs">镜头</span>
+      <!-- `data-tour` 是新手引导圈按钮用的锚点（`features/tour/chapters.ts`），不参与样式与行为 -->
       <select
         :value="sid"
+        data-tour="shot-picker"
         class="border-line-1 bg-base-2 text-fg-1 focus:border-accent/60 h-5 w-60 border px-1 text-2xs outline-none"
         @change="goShot(($event.target as HTMLSelectElement).value)"
       >
@@ -788,6 +790,7 @@ function cancelDrop(): void {
         variant="primary"
         :disabled="!shot || editor.busy"
         title="按当前上下文与 Workflow 入队生成一个新版本；旧版本一条都不会被覆盖"
+        data-tour="shot-generate"
         @click="generate(false)"
       >
         <Sparkles :size="10" />生成

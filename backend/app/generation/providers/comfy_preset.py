@@ -322,7 +322,7 @@ class ComfyPresetProvider(ComfyTasks):
                 f"应用级默认预设里指到了 {'、'.join(gone)}，但预设目录里没有它。",
                 [
                     "在「预设 Workflow」页重新上传这份预设",
-                    "或在那一页的另一份图上按「设为 R2V 默认」/「设为首尾帧默认」改选一份",
+                    "或在那一页的「默认预设」里给「普通镜头」/「衔接与转场」改选一份",
                 ],
                 {"available": [str(row["name"]) for row in rows], "missing": gone},
             )
@@ -367,8 +367,9 @@ class ComfyPresetProvider(ComfyTasks):
                 "还没有选生成预设",
                 "comfy_preset 方式需要一份模型端的图（API 格式）作为预设。",
                 [
-                    f"到「预设 Workflow」页上传一份图并按「{presets.ROLE_ACTION[role]}」"
-                    "（也可以按「设为共用默认」，两个角色都跟着它）",
+                    f"到「预设 Workflow」页上传一份图，在「默认预设」的"
+                    f"「{presets.ROLE_ACTION[role]}」那一行选它"
+                    "（「衔接与转场」留空时沿用「普通镜头」那一份）",
                     "或把调用方式改成 http_api",
                 ],
             )

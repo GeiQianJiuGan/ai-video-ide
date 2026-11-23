@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from copy import deepcopy
 from typing import Any
 
@@ -11,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.ai.director.tools import to_op
 from app.ai.frame_plan import FrameDraft, FramePlanDraft
 from app.ai.llm import client as llm
+from app.ai.llm import retry
 from app.ai.skills.frame_video import frame_video_render
 from app.core.config import settings
 from app.core.errors import AppError, ErrorCode
@@ -71,13 +73,37 @@ class Paused(Exception):
     pass
 
 
+#: `failure()` 造的错误都用这一个标题（`_why` 靠它认出「这是本模块自己的错误」）。
+FAILURE_TITLE = "创作任务需要恢复"
+
+
 def failure(detail: str, code: ErrorCode = ErrorCode.LLM_INVALID_OUTPUT) -> AppError:
     return AppError(
         code,
-        "创作任务需要恢复",
+        FAILURE_TITLE,
         detail,
         ["点击恢复，从已保存的检查点继续", "查看草稿；已完成的内容不会重复创建"],
     )
+
+
+def _asking(system: str, user: str) -> Callable[[], Awaitable[dict[str, Any]]]:
+    """这一次要问模型的那句话，包成一个可以原样重问的调用（`retry.call` 要的形状）。"""
+
+    async def ask_once() -> dict[str, Any]:
+        return await llm.complete_json(system, user)
+
+    return ask_once
+
+
+def _why(exc: BaseException) -> str:
+    """任务卡上那句「为什么停下了」。
+
+    本模块自己造的错误（`failure()`）标题都是同一句「创作任务需要恢复」，只有 detail 有信息；
+    别处来的四要素错误（模型服务拒绝 / 超时…）标题才是关键的那半句，得一起给。
+    """
+    if isinstance(exc, AppError) and exc.title != FAILURE_TITLE:
+        return f"{exc.title}：{exc.detail}" if exc.detail else exc.title
+    return str(getattr(exc, "detail", "") or exc)
 
 
 def output(row: CreationRun) -> dict[str, Any]:
@@ -229,18 +255,30 @@ class CreationService:
         instruction: str,
         context: dict,
     ) -> dict:
+        system = (
+            "你是影视编剧与分镜师。完成指定目标，不要请求用户回复继续。只输出符合给定结构的 JSON。"
+            + instruction
+        )
+
+        async def waiting(step: retry.Step, _exc: AppError) -> None:
+            # 模型服务这会儿没应答（限流 / 网关 5xx / 断线）：等一会儿再问同一句。
+            # **不算一次修复**——草稿没毛病，只是这一下没问到；任务卡上说清在等什么。
+            state["message"] = (
+                f"{label} · {step.label}，{step.wait:.0f} 秒后自动重试（{step.attempt}/{step.of}）"
+            )
+            await self.save(pid, rid, state)
+
         error = ""
         for attempt in range(3):
-            state["message"] = label + (f" · 自动修复 {attempt}/2" if attempt else "")
+            working = label + (f" · 自动修复 {attempt}/2" if attempt else "")
+            state["message"] = working
             await self.save(pid, rid, state)
+            user = dump_json(
+                {"context": context, "schema": schema.model_json_schema(), "repair": error}
+            )
             try:
-                data = await llm.complete_json(
-                    "你是影视编剧与分镜师。完成指定目标，不要请求用户回复继续。只输出符合给定结构的 JSON。"
-                    + instruction,
-                    dump_json(
-                        {"context": context, "schema": schema.model_json_schema(), "repair": error}
-                    ),
-                )
+                data = await retry.call(_asking(system, user), on_retry=waiting)
+                state["message"] = working
                 if schema is SceneDraft and state["mode"] == "direct":
                     # 直出不使用制帧字段，也不因模型多给的帧图计划触发制帧校验。
                     for shot in data.get("shots", []) if isinstance(data, dict) else []:
@@ -299,10 +337,10 @@ class CreationService:
             except asyncio.CancelledError:
                 raise
             except (AppError, ValueError, TypeError, NeedsRepair) as exc:
-                if isinstance(exc, AppError) and exc.code not in (
-                    ErrorCode.LLM_UNAVAILABLE,
-                    ErrorCode.LLM_INVALID_OUTPUT,
-                ):
+                # 只有「模型答了、但答得不合格」才值得带着错误再问一次。模型服务不可用
+                # （瞬时的已经在上面退避重试过了，剩下的是密钥 / 地址 / 额度这类）把同一句
+                # 再问三遍也是同一个结果——直接如实停下，任务照旧可以从检查点恢复。
+                if isinstance(exc, AppError) and exc.code is not ErrorCode.LLM_INVALID_OUTPUT:
                     raise
                 error = str(getattr(exc, "detail", str(exc)))[:1800]
                 state["attempts"].append({"stage": label, "attempt": attempt + 1, "error": error})
@@ -397,7 +435,7 @@ class CreationService:
             # Checkpoints already saved; control() persists the paused status.
             raise
         except Exception as exc:
-            state["error"] = getattr(exc, "detail", str(exc))
+            state["error"] = _why(exc)
             state["message"] = "任务已保留，可从当前检查点恢复"
             await self.save(pid, rid, state, "failed")
 

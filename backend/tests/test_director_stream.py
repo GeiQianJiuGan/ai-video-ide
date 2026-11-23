@@ -8,7 +8,11 @@
   3. **能先报的错先报**：消息是空的 / 没配 LLM，拿到的是正常的 JSON 四要素错误，
      不是一个 200 然后夹在事件流里的 error——前端不该为此写两套错误处理；
   4. **半路挂了也不白干**：已经说过的话与攒出的提案先落成记录，再吐 `error`；
-     `done` 与 `error` 互斥且必有其一。
+     `done` 与 `error` 互斥且必有其一；
+  5. **没做完不是失败**：转满轮数是 `done`（`ended="limit"`），不是 `error`。
+
+这条 `POST /director/chat/stream` 现在是兼容路径（起一轮后台协作 + 一路跟到底）；
+「断了还接着跑、能续看、能停」那几件事在 `test_director_runs.py`。
 
 LLM 一律 monkeypatch 掉。流式那条的桩子刻意**复用非流式那串回合**（过一遍
 `protocols.one_chunk`）：两条路的期望输出于是不可能在测试里分叉。
@@ -25,6 +29,7 @@ from fastapi.testclient import TestClient
 
 from app.ai.llm import client as llm
 from app.ai.llm import protocols
+from app.core.config import settings
 from tests.conftest import error_of
 from tests.test_director_agent import call, scene, use_fake_llm
 
@@ -83,18 +88,23 @@ def test_stream_narrates_then_proposes_and_lands_nothing(
     )
     events = stream(client, pid, "在第一幕后面加一幕雨夜追车")
     kinds = [name for name, _ in events]
+    #: 每一轮往返以 `round` 起头（长任务靠它说清走到第几轮了）。
     #: 第一轮先说话再查现状；第二轮一个字都没说，直接提一条（`op` 夹在 start 与 done 之间，
     #: 于是「提案产出即可见」不用等这一轮说完）；第三轮说完总结、不再调工具，收尾。
     assert kinds == [
+        "round",
         "delta",
         "tool",
         "tool",
+        "round",
         "tool",
         "op",
         "tool",
+        "round",
         "delta",
         "done",
     ], kinds
+    assert [d["n"] for name, d in events if name == "round"] == [1, 2, 3]
 
     tools = [d for name, d in events if name == "tool"]
     assert [t["name"] for t in tools] == ["list_scenes", "list_scenes", "add_scene", "add_scene"]
@@ -200,24 +210,33 @@ def test_mid_flight_failure_keeps_what_it_already_proposed(
     assert len(client.get(f"{API}/projects/{pid}/scenes").json()) == 1
 
 
-def test_over_limit_is_an_error_event_after_the_proposals_are_saved(
+def test_over_limit_is_done_not_an_error(
     client: TestClient, pid: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """转满轮数：先把提案落成记录，再用 `error` 事件收尾（不流式那条是抛异常）。"""
+    """转满轮数：提案照旧落成记录，用 `done`（`ended="limit"`）收尾——**不是 `error`**。
+
+    以前这里是一条 `LLM_INVALID_OUTPUT`「AI 转了太多轮还没收尾」，而那几条提案明明都在。
+    没做完不是失败：AI 那段话的最后一句说清停在哪、怎么接着做，界面照 `ended` 给「继续」。
+    """
     scene(client, pid, "第一幕")
+    monkeypatch.setattr(settings, "director_max_rounds", 5)
     use_fake_stream(
         monkeypatch,
         [{"content": "", "tool_calls": [call("add_scene", title="又一幕", why="不停手")]}],
     )
     events = stream(client, pid, "一直加")
-    assert [name for name, _ in events][-1] == "error"
-    err = [d for name, d in events if name == "error"][0]["error"]
-    assert err["code"] == "LLM_INVALID_OUTPUT"
-    assert "转了太多轮" in err["title"]
-    assert any("仍在右栏" in s for s in err["suggestions"])
-    assert len([1 for name, _ in events if name == "op"]) >= 1
+    assert [name for name, _ in events][-1] == "done"
+    assert not [name for name, _ in events if name == "error"], "转满轮数不该再是一条错误"
+    done = [d for name, d in events if name == "done"][0]
+    assert done["ended"] == "limit" and done["rounds"] == 5
+    assert len(done["ops"]) == 5
+    # 那句「先停在这里」是流里的最后一段话，也落进了记录
+    assert "继续" in "".join(d["text"] for name, d in events if name == "delta")
     history = client.get(f"{API}/projects/{pid}/director").json()
-    assert history["turns"][-1]["role"] == "proposal"
+    assert [t["role"] for t in history["turns"]] == ["user", "assistant", "proposal"]
+    assert history["turns"][1]["content"]["ended"] == "limit"
+    assert "仍在右栏" not in history["turns"][1]["content"]["text"]
+    assert "都在右栏" in history["turns"][1]["content"]["text"]
     assert len(client.get(f"{API}/projects/{pid}/scenes").json()) == 1
 
 
