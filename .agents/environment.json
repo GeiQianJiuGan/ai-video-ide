@@ -1,0 +1,9 @@
+{
+  "install": "PY=\"backend/.venv/bin/python\"; [ -x \"$PY\" ] || PY=\"$(command -v python3 || command -v python)\"; \"$PY\" -m pip install --no-input -e \"./backend[dev]\" && (cd frontend && npm_config_allow_remote=all npm ci --no-audit --no-fund) && (\"$PY\" scripts/fetch_ffmpeg.py || \"$PY\" scripts/fetch_ffmpeg.py --from-system)",
+  "terminals": [
+    {
+      "name": "dev",
+      "command": "sh start.sh --no-open"
+    }
+  ]
+}
