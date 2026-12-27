@@ -50,6 +50,9 @@ AIVS_WEB_PORT=8080
 # 外部 ComfyUI 算力机地址（局域网 IP 或公网 IP）
 AIVS_COMFY_BASE_URL=http://192.168.1.100:8188
 
+# 云端默认关闭 Tela 本地引擎（false）；需要连外部 tela serve 时设为 true
+AIVS_TELA_ENABLED=false
+
 # LLM 协作（可选）
 AIVS_LLM_PROVIDER=none
 

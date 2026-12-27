@@ -179,6 +179,45 @@
         ]
       }
     },
+    "/api/v1/settings/effective": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Effective",
+        "description": "「当前生效」：每条链走哪条路、连的是哪儿、绑了什么、缺什么。只读、不出网。",
+        "operationId": "effective_api_v1_settings_effective_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Effective Api V1 Settings Effective Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "凭证无效或缺失"
+          },
+          "403": {
+            "description": "权限或项目范围不足"
+          }
+        },
+        "x-required-scopes": [
+          "admin"
+        ],
+        "x-project-scoped": false,
+        "security": [
+          {
+            "ApiKeyBearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/settings/probe": {
       "post": {
         "tags": [
@@ -190,7 +229,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ProbeIn"
+                "$ref": "#/components/schemas/app__api__settings__ProbeIn"
               }
             }
           },
@@ -552,6 +591,771 @@
                     "type": "string"
                   },
                   "title": "Response Delete Preset Api V1 Settings Presets  Name  Delete"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "凭证无效或缺失"
+          },
+          "403": {
+            "description": "权限或项目范围不足"
+          }
+        },
+        "x-required-scopes": [
+          "admin"
+        ],
+        "x-project-scoped": false,
+        "security": [
+          {
+            "ApiKeyBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/tela/state": {
+      "get": {
+        "tags": [
+          "tela"
+        ],
+        "summary": "State",
+        "operationId": "state_api_v1_tela_state_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response State Api V1 Tela State Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "凭证无效或缺失"
+          },
+          "403": {
+            "description": "权限或项目范围不足"
+          }
+        },
+        "x-required-scopes": [
+          "admin"
+        ],
+        "x-project-scoped": false,
+        "security": [
+          {
+            "ApiKeyBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/tela/probe": {
+      "post": {
+        "tags": [
+          "tela"
+        ],
+        "summary": "Probe",
+        "description": "健康检查 + 它认得的模型。模型列表拿不到不算连接失败，只说一句。",
+        "operationId": "probe_api_v1_tela_probe_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/app__api__tela__ProbeIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Probe Api V1 Tela Probe Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "凭证无效或缺失"
+          },
+          "403": {
+            "description": "权限或项目范围不足"
+          }
+        },
+        "x-required-scopes": [
+          "admin"
+        ],
+        "x-project-scoped": false,
+        "security": [
+          {
+            "ApiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "description": "同一 Key 内唯一；完全相同请求可重放结果，内容不同返回 409。"
+          }
+        ]
+      }
+    },
+    "/api/v1/tela/local": {
+      "post": {
+        "tags": [
+          "tela"
+        ],
+        "summary": "Inspect Local",
+        "operationId": "inspect_local_api_v1_tela_local_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LocalIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Inspect Local Api V1 Tela Local Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "凭证无效或缺失"
+          },
+          "403": {
+            "description": "权限或项目范围不足"
+          }
+        },
+        "x-required-scopes": [
+          "admin"
+        ],
+        "x-project-scoped": false,
+        "security": [
+          {
+            "ApiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "description": "同一 Key 内唯一；完全相同请求可重放结果，内容不同返回 409。"
+          }
+        ]
+      }
+    },
+    "/api/v1/tela/doctor": {
+      "post": {
+        "tags": [
+          "tela"
+        ],
+        "summary": "Doctor",
+        "operationId": "doctor_api_v1_tela_doctor_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DoctorIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Doctor Api V1 Tela Doctor Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "凭证无效或缺失"
+          },
+          "403": {
+            "description": "权限或项目范围不足"
+          }
+        },
+        "x-required-scopes": [
+          "admin"
+        ],
+        "x-project-scoped": false,
+        "security": [
+          {
+            "ApiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "description": "同一 Key 内唯一；完全相同请求可重放结果，内容不同返回 409。"
+          }
+        ]
+      }
+    },
+    "/api/v1/tela/sources": {
+      "put": {
+        "tags": [
+          "tela"
+        ],
+        "summary": "Save Sources",
+        "operationId": "save_sources_api_v1_tela_sources_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SourcesIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Save Sources Api V1 Tela Sources Put"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "凭证无效或缺失"
+          },
+          "403": {
+            "description": "权限或项目范围不足"
+          }
+        },
+        "x-required-scopes": [
+          "admin"
+        ],
+        "x-project-scoped": false,
+        "security": [
+          {
+            "ApiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "description": "同一 Key 内唯一；完全相同请求可重放结果，内容不同返回 409。"
+          }
+        ]
+      }
+    },
+    "/api/v1/tela/library/scan": {
+      "post": {
+        "tags": [
+          "tela"
+        ],
+        "summary": "Scan",
+        "operationId": "scan_api_v1_tela_library_scan_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Scan Api V1 Tela Library Scan Post"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "凭证无效或缺失"
+          },
+          "403": {
+            "description": "权限或项目范围不足"
+          }
+        },
+        "x-required-scopes": [
+          "admin"
+        ],
+        "x-project-scoped": false,
+        "security": [
+          {
+            "ApiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "description": "同一 Key 内唯一；完全相同请求可重放结果，内容不同返回 409。"
+          }
+        ]
+      }
+    },
+    "/api/v1/tela/view/plan": {
+      "post": {
+        "tags": [
+          "tela"
+        ],
+        "summary": "View Plan",
+        "operationId": "view_plan_api_v1_tela_view_plan_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ViewIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response View Plan Api V1 Tela View Plan Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "凭证无效或缺失"
+          },
+          "403": {
+            "description": "权限或项目范围不足"
+          }
+        },
+        "x-required-scopes": [
+          "admin"
+        ],
+        "x-project-scoped": false,
+        "security": [
+          {
+            "ApiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "description": "同一 Key 内唯一；完全相同请求可重放结果，内容不同返回 409。"
+          }
+        ]
+      }
+    },
+    "/api/v1/tela/view/apply": {
+      "post": {
+        "tags": [
+          "tela"
+        ],
+        "summary": "View Apply",
+        "operationId": "view_apply_api_v1_tela_view_apply_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ViewIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response View Apply Api V1 Tela View Apply Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "凭证无效或缺失"
+          },
+          "403": {
+            "description": "权限或项目范围不足"
+          }
+        },
+        "x-required-scopes": [
+          "admin"
+        ],
+        "x-project-scoped": false,
+        "security": [
+          {
+            "ApiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "description": "同一 Key 内唯一；完全相同请求可重放结果，内容不同返回 409。"
+          }
+        ]
+      }
+    },
+    "/api/v1/tela/command": {
+      "post": {
+        "tags": [
+          "tela"
+        ],
+        "summary": "Command",
+        "operationId": "command_api_v1_tela_command_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommandIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Command Api V1 Tela Command Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "凭证无效或缺失"
+          },
+          "403": {
+            "description": "权限或项目范围不足"
+          }
+        },
+        "x-required-scopes": [
+          "admin"
+        ],
+        "x-project-scoped": false,
+        "security": [
+          {
+            "ApiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "description": "同一 Key 内唯一；完全相同请求可重放结果，内容不同返回 409。"
+          }
+        ]
+      }
+    },
+    "/api/v1/tela/recipes": {
+      "get": {
+        "tags": [
+          "tela"
+        ],
+        "summary": "List Recipes",
+        "operationId": "list_recipes_api_v1_tela_recipes_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response List Recipes Api V1 Tela Recipes Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "凭证无效或缺失"
+          },
+          "403": {
+            "description": "权限或项目范围不足"
+          }
+        },
+        "x-required-scopes": [
+          "admin"
+        ],
+        "x-project-scoped": false,
+        "security": [
+          {
+            "ApiKeyBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/tela/recipes/{name}": {
+      "put": {
+        "tags": [
+          "tela"
+        ],
+        "summary": "Save Recipe",
+        "operationId": "save_recipe_api_v1_tela_recipes__name__put",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "description": "同一 Key 内唯一；完全相同请求可重放结果，内容不同返回 409。"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecipeIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Save Recipe Api V1 Tela Recipes  Name  Put"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "凭证无效或缺失"
+          },
+          "403": {
+            "description": "权限或项目范围不足"
+          }
+        },
+        "x-required-scopes": [
+          "admin"
+        ],
+        "x-project-scoped": false,
+        "security": [
+          {
+            "ApiKeyBearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "tela"
+        ],
+        "summary": "Delete Recipe",
+        "operationId": "delete_recipe_api_v1_tela_recipes__name__delete",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "description": "同一 Key 内唯一；完全相同请求可重放结果，内容不同返回 409。"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Delete Recipe Api V1 Tela Recipes  Name  Delete"
                 }
               }
             }
@@ -24632,6 +25436,46 @@
         ],
         "title": "ChatBody"
       },
+      "CommandIn": {
+        "properties": {
+          "port": {
+            "type": "integer",
+            "title": "Port",
+            "default": 8190
+          },
+          "recipe": {
+            "type": "string",
+            "title": "Recipe",
+            "default": ""
+          },
+          "checkpoint": {
+            "type": "string",
+            "title": "Checkpoint",
+            "default": ""
+          },
+          "loras": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Loras"
+          },
+          "preset": {
+            "type": "string",
+            "title": "Preset",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "title": "CommandIn"
+      },
       "ConfigureBody": {
         "properties": {
           "dir": {
@@ -24865,6 +25709,34 @@
           "crumbs"
         ],
         "title": "DirOut"
+      },
+      "DoctorIn": {
+        "properties": {
+          "home": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Home"
+          },
+          "models_view": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Models View"
+          }
+        },
+        "type": "object",
+        "title": "DoctorIn"
       },
       "DubBody": {
         "properties": {
@@ -25501,6 +26373,24 @@
         ],
         "title": "KeyOut"
       },
+      "LocalIn": {
+        "properties": {
+          "home": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Home",
+            "description": "留空 = 用设置里的 tela.home"
+          }
+        },
+        "type": "object",
+        "title": "LocalIn"
+      },
       "LocationCreateBody": {
         "properties": {
           "name": {
@@ -26030,18 +26920,6 @@
         ],
         "title": "PriorityBody"
       },
-      "ProbeIn": {
-        "properties": {
-          "what": {
-            "type": "string",
-            "title": "What",
-            "description": "llm | video | audio | image",
-            "default": "llm"
-          }
-        },
-        "type": "object",
-        "title": "ProbeIn"
-      },
       "ProjectBindingsBody": {
         "properties": {
           "generation_mode": {
@@ -26051,10 +26929,11 @@
               "comfy_preset",
               "http_api",
               "comfy_workflow",
+              "tela",
               "workflow_api"
             ],
             "title": "Generation Mode",
-            "description": "留空 = 跟随设置页；comfy_preset / http_api / comfy_workflow（workflow_api 是它的老名字）",
+            "description": "留空 = 跟随设置页；comfy_preset / http_api / comfy_workflow / tela（workflow_api 是它的老名字）",
             "default": ""
           },
           "text2image": {
@@ -26431,6 +27310,57 @@
           "is_open"
         ],
         "title": "RecentOut"
+      },
+      "RecipeIn": {
+        "properties": {
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description",
+            "default": ""
+          },
+          "roles": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Roles"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model",
+            "default": ""
+          },
+          "loras": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Loras"
+          },
+          "startup": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Startup"
+          },
+          "options": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Options"
+          }
+        },
+        "type": "object",
+        "required": [
+          "label"
+        ],
+        "title": "RecipeIn"
       },
       "RefineBody": {
         "properties": {
@@ -27047,6 +27977,40 @@
         ],
         "title": "SourceFrameInput"
       },
+      "SourceIn": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "root": {
+            "type": "string",
+            "title": "Root"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "root"
+        ],
+        "title": "SourceIn"
+      },
+      "SourcesIn": {
+        "properties": {
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/SourceIn"
+            },
+            "type": "array",
+            "title": "Sources"
+          }
+        },
+        "type": "object",
+        "required": [
+          "sources"
+        ],
+        "title": "SourcesIn"
+      },
       "SplitBody": {
         "properties": {
           "at": {
@@ -27520,6 +28484,36 @@
         },
         "type": "object",
         "title": "VariantBody"
+      },
+      "ViewIn": {
+        "properties": {
+          "view": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "View",
+            "description": "留空 = 用设置里的 tela.models_view"
+          },
+          "choices": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Choices"
+          },
+          "prune_orphans": {
+            "type": "boolean",
+            "title": "Prune Orphans",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "ViewIn"
       },
       "app__api__assets__AssetPatch": {
         "properties": {
@@ -28613,6 +29607,18 @@
         "type": "object",
         "title": "RunBody"
       },
+      "app__api__settings__ProbeIn": {
+        "properties": {
+          "what": {
+            "type": "string",
+            "title": "What",
+            "description": "llm | video | audio | image",
+            "default": "llm"
+          }
+        },
+        "type": "object",
+        "title": "ProbeIn"
+      },
       "app__api__story__ApplyBody": {
         "properties": {
           "scenes": {
@@ -28655,6 +29661,35 @@
           "scene_id"
         ],
         "title": "MoveBody"
+      },
+      "app__api__tela__ProbeIn": {
+        "properties": {
+          "base_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Url"
+          },
+          "api_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Key"
+          }
+        },
+        "type": "object",
+        "title": "ProbeIn",
+        "description": "可以带上**还没保存**的地址 / 密钥，先试再存。密钥空串 = 沿用已保存的那把。"
       },
       "app__api__timeline__ExportBody": {
         "properties": {

@@ -53,10 +53,12 @@ import {
   type Workflow,
 } from '@/shared/api/workflows'
 import { useOverviewStore } from '@/stores/overview'
+import { useSessionStore } from '@/stores/session'
 import { useShellStore } from '@/stores/shell'
 
 const route = useRoute()
 const ov = useOverviewStore()
+const session = useSessionStore()
 const shell = useShellStore()
 
 const pid = computed(() => String(route.params.pid ?? ''))
@@ -738,7 +740,11 @@ function duration(sec: number): string {
                       >
                     </li>
                   </ul>
-                  <RouterLink :to="{ name: 'tela' }" class="text-accent mt-1 inline-block text-2xs">
+                  <RouterLink
+                    v-if="session.can.tela"
+                    :to="{ name: 'tela' }"
+                    class="text-accent mt-1 inline-block text-2xs"
+                  >
                     去「Tela 引擎」页配地址与模型
                   </RouterLink>
                 </template>

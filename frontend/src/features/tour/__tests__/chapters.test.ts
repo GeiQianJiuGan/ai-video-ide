@@ -46,13 +46,20 @@ const routeNames = new Set([...routerSource.matchAll(/name: '([a-z-]+)'/g)].map(
 const OWNER: TourCan = {
   host_paths: true,
   settings: true,
+  tela: true,
   create_project: true,
   write: true,
   generate: true,
   delete: true,
   library: true,
 }
-const GUEST: TourCan = { ...OWNER, host_paths: false, settings: false, create_project: false }
+const GUEST: TourCan = {
+  ...OWNER,
+  host_paths: false,
+  settings: false,
+  tela: false,
+  create_project: false,
+}
 
 const everyStep: Array<{ chapter: string; needsProject: boolean; step: TourStep }> = [
   ...CHAPTERS.flatMap((c) =>

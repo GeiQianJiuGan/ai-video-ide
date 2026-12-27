@@ -428,6 +428,10 @@ kind / priority / included / reason / **media**（`image` / `video` / `audio`，
 **主模型与 LoRA 只选一次**（`tela.model` / `tela.loras`，下拉框），配方只管怎么采样；
 **模型视图不收非 ASCII 文件名**（tela 读到就崩）。`tela.*` 设置全部 `managed="tela"`，只在「Tela 引擎」页画。
 模型视图 = 照 tela 目录布局拼的**硬链接**目录：先账单再同步、只动自己建的、最后一份数据不自动删。
+**云端部署开关**（`AIVS_TELA_ENABLED`，`settings.tela_enabled` 默认 `True`，Docker 镜像与 compose 默认 `false`）：
+设为 `false` 时 `access.profile()["can"]["tela"]` 为假，前端隐藏导航 / 命令面板 / 设置链接并重定向 `/tela`，
+后端从 `registry.names()`、`GET /settings`、`GET /projects/{pid}/route`、`GET /system/deps` 与开放接口发现中移除 Tela，
+并拒绝 `/api/v1/tela/*`、`PATCH /settings` 的 `tela.*` 及选择 `tela` 调用方式（仍遵守硬约束 4，返回四要素错误；启动读到旧 `settings.json` 不崩）。
 
 **「当前生效」**（`services/effective.py` → `GET /settings/effective`，前端 `shared/ui/EffectiveConfig.vue`，
 摆在设置页顶上）：把散在各处的配置合起来说一遍——每条链走哪条路、连的是哪儿、绑了什么、缺什么。

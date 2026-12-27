@@ -29,6 +29,8 @@ export interface SessionProfile {
     host_paths: boolean
     /** 应用级设置、预设图、依赖体检、演示项目（新手引导人人都有，只是按这里筛章节）。 */
     settings: boolean
+    /** Tela 本地引擎入口与配置（受管理员权限与服务端 AIVS_TELA_ENABLED 双重约束）。 */
+    tela: boolean
     create_project: boolean
     write: boolean
     generate: boolean
@@ -45,6 +47,7 @@ const LOCAL_PROFILE: SessionProfile = {
   can: {
     host_paths: true,
     settings: true,
+    tela: true,
     create_project: true,
     write: true,
     generate: true,
@@ -64,9 +67,19 @@ export const useSessionStore = defineStore('session', () => {
   /** 进应用、登录之后各读一次。失败不抛：兜底就是本机那一份（规矩 2）。 */
   async function load(): Promise<void> {
     try {
-      const body = await api.get<{ profile?: SessionProfile }>('/integration/capabilities')
+      const body = await api.get<{
+        profile?: Omit<SessionProfile, 'can'> & {
+          can: Omit<SessionProfile['can'], 'tela'> & { tela?: boolean }
+        }
+      }>('/integration/capabilities')
       if (body.profile) {
-        profile.value = body.profile
+        profile.value = {
+          ...body.profile,
+          can: {
+            ...body.profile.can,
+            tela: body.profile.can.tela ?? body.profile.can.settings,
+          },
+        }
         loaded.value = true
       }
     } catch {

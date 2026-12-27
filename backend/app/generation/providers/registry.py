@@ -47,8 +47,13 @@ LABELS = {
 _cache: dict[str, VideoProvider] = {}
 
 
+def is_enabled(name: str) -> bool:
+    """该视频调用方式在当前部署是否启用（`AIVS_TELA_ENABLED=false` 时关闭 Tela）。"""
+    return name != "tela" or bool(settings.tela_enabled)
+
+
 def names() -> list[str]:
-    return list(BUILTIN)
+    return [name for name in BUILTIN if is_enabled(name)]
 
 
 def listing() -> list[dict[str, Any]]:
@@ -63,6 +68,17 @@ def listing() -> list[dict[str, Any]]:
 
 def provider(name: str | None = None) -> VideoProvider:
     chosen = name or settings.video_provider
+    if chosen == "tela" and not settings.tela_enabled:
+        raise AppError(
+            ErrorCode.MISSING_CAPABILITY,
+            "当前部署未启用 Tela",
+            "服务端配置了 AIVS_TELA_ENABLED=false，已关闭 Tela 本地引擎。",
+            [
+                "在设置页或项目概览页改用其他视频调用方式（如 ComfyUI 预设或通用 REST API）",
+                "如需启用 Tela，请在服务端环境变量中设置 AIVS_TELA_ENABLED=true 并重启",
+            ],
+            {"provider": chosen, "available": names()},
+        )
     factory = BUILTIN.get(chosen)
     if factory is None:
         raise AppError(

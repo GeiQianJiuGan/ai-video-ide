@@ -598,7 +598,7 @@ class AppSettingsService:
             self._loaded = True
         for spec in FIELDS:
             raw = overrides.get(spec.key)
-            value = self._baseline[spec.attr] if raw is None else _coerce(spec, raw)
+            value = self._baseline[spec.attr] if raw is None else _coerce(spec, raw, strict=False)
             setattr(settings, spec.attr, value)
         return overrides
 
@@ -614,20 +614,35 @@ class AppSettingsService:
 
     def snapshot(self) -> dict[str, Any]:
         overrides = self.apply()
+        tela_on = bool(settings.tela_enabled)
         fields = []
         for spec in FIELDS:
+            if not tela_on and spec.group == "tela":
+                continue
             value = getattr(settings, spec.attr)
             secret = spec.kind == "secret"
+            choices = list(spec.choices)
+            choice_labels = list(spec.choice_labels)
+            impact = spec.impact
+            if spec.key == "video.provider":
+                choices = registry.names()
+                choice_labels = [registry.LABELS.get(name, name) for name in choices]
+                impact = (
+                    "comfy_preset 走模型端保存的图；http_api 走通用合同；comfy_workflow 按绑定表填你自己的图；"
+                    "tela 交给外部运行的 tela serve（在「Tela 引擎」页配地址与模型）。"
+                    if tela_on
+                    else "comfy_preset 走模型端保存的图；http_api 走通用合同；comfy_workflow 按绑定表填你自己的图。"
+                )
             fields.append(
                 {
                     "key": spec.key,
                     "group": spec.group,
                     "label": spec.label,
                     "kind": spec.kind,
-                    "choices": list(spec.choices),
-                    "choice_labels": list(spec.choice_labels),
+                    "choices": choices,
+                    "choice_labels": choice_labels,
                     "fetch": spec.fetch,
-                    "impact": spec.impact,
+                    "impact": impact,
                     #: 留空时实际生效的那段内置文本（只有 kind="text" 有）。
                     "builtin": spec.builtin,
                     "managed": spec.managed,
@@ -639,7 +654,9 @@ class AppSettingsService:
             )
         return {
             "path": self.path.as_posix(),
-            "groups": [{"id": gid, "title": title} for gid, title in GROUPS],
+            "groups": [
+                {"id": gid, "title": title} for gid, title in GROUPS if tela_on or gid != "tela"
+            ],
             "fields": fields,
             "llm": llm.status(),
             #: 每个协议的默认地址 / 要不要密钥 / 支不支持工具——设置页照它给提示，
@@ -665,6 +682,16 @@ class AppSettingsService:
                 ["只提交 GET /settings 里出现过的 key"],
                 {"unknown": unknown},
             )
+        if not settings.tela_enabled:
+            disabled = [k for k in patch if BY_KEY[k].group == "tela"]
+            if disabled:
+                raise AppError(
+                    ErrorCode.MISSING_CAPABILITY,
+                    "当前部署未启用 Tela",
+                    f"服务端配置了 AIVS_TELA_ENABLED=false，不能修改 {'、'.join(disabled)}。",
+                    ["如需启用 Tela，请在服务端环境变量中设置 AIVS_TELA_ENABLED=true 并重启"],
+                    {"keys": disabled},
+                )
         overrides = self._read()
         for key, raw in patch.items():
             spec = BY_KEY[key]
@@ -737,7 +764,7 @@ class AppSettingsService:
         return await llm.list_models(provider=provider, base_url=base_url, api_key=api_key)
 
 
-def _coerce(spec: FieldSpec, raw: Any) -> Any:
+def _coerce(spec: FieldSpec, raw: Any, *, strict: bool = True) -> Any:
     """按字段类型收紧输入。写错了当场说清楚，绝不悄悄存一个坏值。"""
     try:
         if spec.kind == "int":
@@ -750,8 +777,12 @@ def _coerce(spec: FieldSpec, raw: Any) -> Any:
             value = raw if isinstance(raw, bool) else str(raw).lower() in ("1", "true", "yes")
         else:
             value = str(raw).strip()
-            if spec.kind == "enum" and value not in spec.choices:
-                raise ValueError(f"只能是 {'、'.join(spec.choices)}")
+            if spec.kind == "enum":
+                allowed: tuple[str, ...] = spec.choices
+                if spec.key == "video.provider":
+                    allowed = tuple(registry.names() if strict else registry.BUILTIN)
+                if value not in allowed:
+                    raise ValueError(f"只能是 {'、'.join(allowed)}")
     except (TypeError, ValueError) as exc:
         raise AppError(
             ErrorCode.VALIDATION_ERROR,

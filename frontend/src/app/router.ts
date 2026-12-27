@@ -118,3 +118,10 @@ const routes: RouteRecordRaw[] = [
 ]
 
 export const router = createRouter({ history: createWebHistory(), routes })
+
+router.beforeEach(async (to) => {
+  if (to.name !== 'tela') return
+  const { useSessionStore } = await import('@/stores/session')
+  const session = useSessionStore()
+  if (session.loaded && !session.can.tela) return { name: 'projects' }
+})

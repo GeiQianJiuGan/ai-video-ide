@@ -169,6 +169,18 @@ def normalize(name: str | None) -> str:
     if not raw:
         return INHERIT
     fixed = ALIAS.get(raw, raw)
+    if fixed == "tela" and not settings.tela_enabled:
+        raise AppError(
+            ErrorCode.VALIDATION_ERROR,
+            "当前部署未启用 Tela",
+            "服务端配置了 AIVS_TELA_ENABLED=false，不能选择 tela 作为调用方式。",
+            [
+                "可选值："
+                + "、".join(f"{n}（{registry.LABELS.get(n, n)}）" for n in registry.names()),
+                "留空表示跟随设置页里的视频生成服务",
+            ],
+            {"available": registry.names(), "value": raw},
+        )
     if fixed not in registry.BUILTIN:
         raise AppError(
             ErrorCode.VALIDATION_ERROR,
@@ -437,7 +449,7 @@ async def _resolve(
     if project is None:
         project = (await fetch_all(db_of(pid), Project))[0]
     provider_name, source, issues = _pick_provider(project)
-    binds = BINDS.get(provider_name, "")
+    binds = BINDS.get(provider_name, "") if registry.is_enabled(provider_name) else ""
     preset_name: str | None = None
     base_url: str | None = None
     binding: dict[str, Any] = {}

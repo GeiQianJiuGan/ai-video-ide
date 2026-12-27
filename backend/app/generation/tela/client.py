@@ -324,10 +324,12 @@ async def delete_video(cfg: TelaConfig, video_id: str) -> None:
 
 
 async def dep() -> dict[str, Any] | None:
-    """状态条上「Tela」那个点。**没在用就不出现**（地址没填、调用方式也不是它）。绝不抛。
+    """状态条上「Tela」那个点。**没在用或已禁用就不出现**（地址没填、调用方式也不是它）。绝不抛。
 
     与 ComfyUI 那个点并排：两者都常驻显存，一眼看得到谁开着，才知道显存被谁占了。
     """
+    if not settings.tela_enabled:
+        return None
     cfg = config()
     in_use = bool(cfg.base_url) or str(settings.video_provider or "") == "tela"
     if not in_use:

@@ -115,6 +115,10 @@ class Settings(BaseSettings):
     refine_preset: str = ""
 
     # --- Tela：MiniMax H3 专用的本地推理引擎（`tela serve`，OpenAI 兼容的 /v1/videos）---
+    # 是否启用 Tela 入口与调用方式（`AIVS_TELA_ENABLED`）。本机桌面端默认开启；
+    # 云端纯编排部署（无本地 GPU / 不使用 tela serve）设为 false 后，导航、命令面板、设置页、
+    # 工程路由候选与状态栏均不出现 Tela，`/api/v1/tela/*` 与选中 tela 也会明确拒绝。
+    tela_enabled: bool = True
     # **只连外部地址，本工具不负责起停它**：tela 常驻显存、要选 checkpoint / LoRA / 显存预算，
     # 这些都写在它自己的启动命令里（「Tela 引擎」页能照着模型视图拼出那条命令）。
     # 选了 video.provider = tela 的工程把镜头交给它；地址留空时入队那道门槛直接说缺什么。

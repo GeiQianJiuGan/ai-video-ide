@@ -86,6 +86,7 @@ def profile(principal: Principal) -> dict[str, Any]:
       · `host_paths`  指定 / 浏览后端机器上的目录（按目录打开工程、自选工程位置、目录选择器、
                       把包写到 / 读自那台机器上的路径、配置素材库位置）。只有管理员；
       · `settings`    应用级设置、预设图、依赖体检、新手引导——都是「这台机器怎么用」，只有管理员；
+      · `tela`        Tela 本地引擎页与视频调用方式。管理员且未通过 `AIVS_TELA_ENABLED=false` 关闭；
       · `create_project`  受限到几个项目的 Key 不能建新项目。
 
     本机回环直连时访问者就是 `LOCAL`（管理员），于是 `can` 全为真——老的本机体验一个字不变。
@@ -100,6 +101,7 @@ def profile(principal: Principal) -> dict[str, Any]:
         "can": {
             "host_paths": admin,
             "settings": admin,
+            "tela": admin and bool(settings.tela_enabled),
             "create_project": principal.project_ids is None and principal.allows("write"),
             "write": principal.allows("write"),
             "generate": principal.allows("generate"),

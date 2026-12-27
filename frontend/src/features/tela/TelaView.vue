@@ -13,6 +13,7 @@
  * 所有就绪判断、说明文字、建议都读后端给的，这里一条都不算。
  */
 import { computed, onMounted, reactive, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import {
   Check,
   Copy,
@@ -55,6 +56,7 @@ import { useSessionStore } from '@/stores/session'
 import { useSettingsStore } from '@/stores/settings'
 import { useSystemStore } from '@/stores/system'
 
+const router = useRouter()
 const cfg = useSettingsStore()
 const session = useSessionStore()
 const sys = useSystemStore()
@@ -142,6 +144,10 @@ async function loadRecipes(): Promise<void> {
 }
 
 onMounted(async () => {
+  if (!session.can.tela) {
+    await router.replace({ name: 'projects' })
+    return
+  }
   await cfg.load().catch(() => {})
   fill()
   state.value = await quiet(() => telaApi.state())
