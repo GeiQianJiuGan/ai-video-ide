@@ -576,3 +576,69 @@ def test_model_and_loras_are_picked_once_and_shared_by_every_recipe(
     args = client.post("/api/v1/tela/command", json={"port": 8190}).json()["args"]
     assert args[args.index("--checkpoint") + 1] == "h3.safetensors"
     assert args[args.index("--lora") + 1] == "turbo.safetensors:0.8"
+
+
+# --- 云端开关：AIVS_TELA_ENABLED=false ---
+
+
+def test_tela_disabled_hides_options_and_rejects_endpoints(
+    client: TestClient, pid: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """配置关闭 Tela 时，选项全面隐藏、接口明确拒绝，且旧配置文件不会拖垮启动或只读页面。"""
+    monkeypatch.setattr(settings, "tela_enabled", False)
+
+    caps = client.get("/api/v1/integration/capabilities").json()
+    assert caps["profile"]["can"]["settings"] is True
+    assert caps["profile"]["can"]["tela"] is False
+
+    snap = client.get("/api/v1/settings").json()
+    assert "tela" not in [p["name"] for p in snap["providers"]]
+    assert "tela" not in [g["id"] for g in snap["groups"]]
+    assert all(not f["key"].startswith("tela.") for f in snap["fields"])
+    video_field = next(f for f in snap["fields"] if f["key"] == "video.provider")
+    assert "tela" not in video_field["choices"]
+    assert "tela" not in video_field["impact"]
+
+    route_body = client.get(f"/api/v1/projects/{pid}/route").json()
+    assert "tela" not in [o["name"] for o in route_body["options"]]
+
+    assert error_of(client.get("/api/v1/tela/state"))["code"] == "MISSING_CAPABILITY"
+    assert error_of(client.get("/api/v1/tela/recipes"))["code"] == "MISSING_CAPABILITY"
+    assert (
+        error_of(client.patch("/api/v1/settings", json={"video.provider": "tela"}))["code"]
+        == "VALIDATION_ERROR"
+    )
+    assert (
+        error_of(client.patch("/api/v1/settings", json={"tela.base_url": BASE}))["code"]
+        == "MISSING_CAPABILITY"
+    )
+    assert (
+        error_of(
+            client.put(
+                f"/api/v1/projects/{pid}/workflow-bindings",
+                json={"generation_mode": "tela"},
+            )
+        )["code"]
+        == "VALIDATION_ERROR"
+    )
+
+    ops = client.get("/api/v1/integration/operations").json()
+    assert all(not op["path"].startswith("/api/v1/tela") for op in ops)
+    openapi_paths = client.get("/api/v1/integration/openapi.json").json()["paths"]
+    assert all(not p.startswith("/api/v1/tela") for p in openapi_paths)
+
+    # 即使旧 settings.json 里留着 tela，状态条不出现、当前生效页不崩溃且指回设置页
+    monkeypatch.setattr(settings, "tela_base_url", BASE)
+    monkeypatch.setattr(settings, "video_provider", "tela")
+    deps = [d["name"] for d in client.get("/api/v1/system/deps").json()]
+    assert "tela" not in deps
+
+    eff = client.get("/api/v1/settings/effective").json()
+    video_row = next(r for r in eff["rows"] if r["id"] == "video.image2video")
+    assert video_row["ready"] is False
+    assert video_row["issue"] and "未启用 Tela" in video_row["issue"]["title"]
+    assert video_row["where"]["page"] == "settings"
+
+    with pytest.raises(AppError) as caught:
+        registry.provider("tela")
+    assert caught.value.code.value == "MISSING_CAPABILITY"

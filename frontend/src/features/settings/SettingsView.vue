@@ -38,11 +38,13 @@ import StatusDot from '@/shared/ui/StatusDot.vue'
 import PresetDefaults from '@/shared/ui/PresetDefaults.vue'
 import EffectiveConfig from '@/shared/ui/EffectiveConfig.vue'
 import { SOURCE_LABEL, type SettingField, type SettingGroup } from '@/shared/api/settings'
+import { useSessionStore } from '@/stores/session'
 import { useSettingsStore } from '@/stores/settings'
 import { useSystemStore } from '@/stores/system'
 import { useTourStore } from '@/stores/tour'
 
 const cfg = useSettingsStore()
+const session = useSessionStore()
 const sys = useSystemStore()
 const tour = useTourStore()
 
@@ -58,7 +60,7 @@ const GROUP_HINT: Record<string, string> = {
   prompt:
     '「AI 拆出来的场景不够好」多半是这段话不够好，所以它可改。留空 = 用内置默认；JSON 输出形状由系统始终追加，改不坏。',
   video:
-    'comfy_preset 直接连 ComfyUI 并按节点标题注参数，模型端的图由模型端维护；http_api 走通用合同；tela 交给外部运行的 tela serve，不需要工作流。',
+    'comfy_preset 直接连 ComfyUI 并按节点标题注参数，模型端的图由模型端维护；http_api 走通用合同。',
   image:
     '角色四视图 / 地点参考图 / 道具图 / 镜头首末帧候选走这一族。不配也行——素材图照旧可以手动上传，只是 AI 那条「顺带出一张图」会跳过并说明原因。',
   comfy: 'comfy_preset 方式下的目标地址，同时也是节点探测与状态栏用的那一个。',
@@ -66,6 +68,13 @@ const GROUP_HINT: Record<string, string> = {
     '前几项只改「谁按下那一下」：写工具照旧永不落库，落库照旧走同一份实现。免确认开着时协作栏产出的提案在同一个请求里直接落库（右栏不再有待审的卡），「一键全流程」也要它开着才能跑。后两项管长任务：一轮最多往返几次、发给模型的对话最多多长——超了会把早先几轮折成一份进度摘要，不会让任务断掉。',
   scene: '一幕里挂多少个人物 / 地点小节点的上限。prompt 是必填的那一个，不受它限制。',
   runtime: '并发数与 FFmpeg。FFmpeg 留空或裸名字表示用应用自带的那份。',
+}
+
+function groupHint(id: string): string {
+  if (id === 'video' && session.can.tela) {
+    return 'comfy_preset 直接连 ComfyUI 并按节点标题注参数，模型端的图由模型端维护；http_api 走通用合同；tela 交给外部运行的 tela serve，不需要工作流。'
+  }
+  return GROUP_HINT[id] ?? ''
 }
 
 /** 哪一组下面挂「测试连接」。 */
@@ -304,14 +313,11 @@ function fillBuiltin(field: SettingField): void {
           </AppButton>
         </template>
 
-        <p
-          v-if="GROUP_HINT[group.id]"
-          class="text-fg-4 border-line-1 border-b px-3 py-1.5 text-2xs"
-        >
-          {{ GROUP_HINT[group.id] }}
+        <p v-if="groupHint(group.id)" class="text-fg-4 border-line-1 border-b px-3 py-1.5 text-2xs">
+          {{ groupHint(group.id) }}
           <!-- Tela 的地址、模型与视图全归「Tela 引擎」页（`managed="tela"`），这里只指个路 -->
           <RouterLink
-            v-if="group.id === 'video'"
+            v-if="group.id === 'video' && session.can.tela"
             :to="{ name: 'tela' }"
             class="text-accent ml-1 whitespace-nowrap"
           >

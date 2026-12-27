@@ -139,6 +139,8 @@ async def operations(request: Request) -> list[dict]:
     principal = request.state.principal
     result = []
     for path, item in request.app.openapi()["paths"].items():
+        if not settings.tela_enabled and path.startswith("/api/v1/tela"):
+            continue
         for method, operation in item.items():
             if method.upper() not in {"GET", "POST", "PATCH", "PUT", "DELETE"}:
                 continue
@@ -163,6 +165,9 @@ async def integration_schema(request: Request) -> dict:
     schema = deepcopy(request.app.openapi())
     principal = request.state.principal
     for path in list(schema["paths"]):
+        if not settings.tela_enabled and path.startswith("/api/v1/tela"):
+            del schema["paths"][path]
+            continue
         item = schema["paths"][path]
         for method in list(item):
             if not all(principal.allows(s) for s in permissions(path, method.upper())):

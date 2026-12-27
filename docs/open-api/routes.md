@@ -308,6 +308,7 @@
 | GET | `/api/v1/refine/kinds` | admin | Kinds |
 | GET | `/api/v1/settings` | admin | Read |
 | PATCH | `/api/v1/settings` | admin | Patch |
+| GET | `/api/v1/settings/effective` | admin | Effective |
 | POST | `/api/v1/settings/models` | admin | Models |
 | GET | `/api/v1/settings/presets` | admin | List Presets |
 | POST | `/api/v1/settings/presets` | admin | Upload Preset |
@@ -315,6 +316,18 @@
 | DELETE | `/api/v1/settings/presets/{name}` | admin | Delete Preset |
 | POST | `/api/v1/settings/probe` | admin | Probe |
 | GET | `/api/v1/system/deps` | admin | Deps |
+| POST | `/api/v1/tela/command` | admin | Command |
+| POST | `/api/v1/tela/doctor` | admin | Doctor |
+| POST | `/api/v1/tela/library/scan` | admin | Scan |
+| POST | `/api/v1/tela/local` | admin | Inspect Local |
+| POST | `/api/v1/tela/probe` | admin | Probe |
+| GET | `/api/v1/tela/recipes` | admin | List Recipes |
+| PUT | `/api/v1/tela/recipes/{name}` | admin | Save Recipe |
+| DELETE | `/api/v1/tela/recipes/{name}` | admin | Delete Recipe |
+| PUT | `/api/v1/tela/sources` | admin | Save Sources |
+| GET | `/api/v1/tela/state` | admin | State |
+| POST | `/api/v1/tela/view/apply` | admin | View Apply |
+| POST | `/api/v1/tela/view/plan` | admin | View Plan |
 | GET | `/api/v1/workflows` | read | List Global Workflows |
 | POST | `/api/v1/workflows` | admin | Import Global Workflow |
 | GET | `/api/v1/workflows/{wid}` | admin | Get Global Workflow |

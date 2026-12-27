@@ -12,6 +12,7 @@ import { DialogContent, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } f
 import { Search } from '@lucide/vue'
 import AppBadge from './AppBadge.vue'
 import { APP_NAV_FEATURES, PROJECT_ADVANCED_FEATURES, PROJECT_NAV_FEATURES } from '@/app/features'
+import { useSessionStore } from '@/stores/session'
 import { useShellStore } from '@/stores/shell'
 import { useTourStore } from '@/stores/tour'
 
@@ -19,6 +20,7 @@ const props = defineProps<{ open: boolean; projectId: string | null }>()
 const emit = defineEmits<{ 'update:open': [boolean] }>()
 
 const router = useRouter()
+const session = useSessionStore()
 const tour = useTourStore()
 const shell = useShellStore()
 const query = ref('')
@@ -80,20 +82,32 @@ const entries = computed<Entry[]>(() => {
     )
   }
   list.push(
-    ...APP_NAV_FEATURES.map((f) => ({
+    ...APP_NAV_FEATURES.filter((f) =>
+      f.id === 'presets'
+        ? session.can.settings
+        : f.id === 'tela'
+          ? session.can.tela
+          : f.id === 'library'
+            ? session.can.library
+            : true,
+    ).map((f) => ({
       key: f.id,
       title: f.title,
       desc: pid ? `${f.purpose}（会离开这个工程的工作区）` : f.purpose,
       badge: f.ready ? '可用' : f.milestone,
       go: () => void router.push({ name: f.route }),
     })),
-    {
-      key: 'settings',
-      title: '设置与环境自检',
-      desc: 'FFmpeg / ComfyUI / LLM 状态与修复建议',
-      badge: '可用',
-      go: () => void router.push('/settings'),
-    },
+    ...(session.can.settings
+      ? [
+          {
+            key: 'settings',
+            title: '设置与环境自检',
+            desc: 'FFmpeg / ComfyUI / LLM 状态与修复建议',
+            badge: '可用',
+            go: () => void router.push('/settings'),
+          },
+        ]
+      : []),
     {
       key: 'onboarding',
       title: '新手引导 · 从头走一遍',

@@ -11,14 +11,25 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
 from app.core.config import settings
-from app.core.errors import AppError
+from app.core.errors import AppError, ErrorCode
 from app.generation.tela import client, library, local, recipes, view
 
-router = APIRouter(tags=["tela"])
+
+def _require_enabled() -> None:
+    if not settings.tela_enabled:
+        raise AppError(
+            ErrorCode.MISSING_CAPABILITY,
+            "当前部署未启用 Tela",
+            "服务端配置了 AIVS_TELA_ENABLED=false，已关闭 Tela 本地引擎接口。",
+            ["如需启用 Tela，请在服务端环境变量中设置 AIVS_TELA_ENABLED=true 并重启"],
+        )
+
+
+router = APIRouter(tags=["tela"], dependencies=[Depends(_require_enabled)])
 
 
 class ProbeIn(BaseModel):

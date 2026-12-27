@@ -118,11 +118,13 @@ const appItems = computed<Feature[]>(() =>
   openPid.value
     ? []
     : APP_NAV_FEATURES.filter((f) =>
-        f.id === 'presets' || f.id === 'tela'
+        f.id === 'presets'
           ? session.can.settings
-          : f.id === 'library'
-            ? session.can.library
-            : true,
+          : f.id === 'tela'
+            ? session.can.tela
+            : f.id === 'library'
+              ? session.can.library
+              : true,
       ),
 )
 
