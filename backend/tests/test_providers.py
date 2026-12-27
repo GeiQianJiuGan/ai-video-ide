@@ -975,13 +975,18 @@ def test_registry_treats_the_three_routes_alike(monkeypatch: pytest.MonkeyPatch)
     registry.reset()
     assert registry.provider().name == "comfy_workflow", "选了工作流绑定就得真拿到它"
     assert not hasattr(registry, "is_legacy"), "拉平之后不该再有「哪条是兼容路径」这个问题"
-    assert [row["legacy"] for row in registry.listing()] == [False, False, False]
+    assert [row["legacy"] for row in registry.listing()] == [False] * len(registry.names())
 
     monkeypatch.setattr(settings, "video_provider", "wan")
     with pytest.raises(AppError) as caught:
         registry.provider()
     assert caught.value.code == "VALIDATION_ERROR"
-    assert caught.value.related_ids["available"] == ["comfy_preset", "http_api", "comfy_workflow"]
+    assert caught.value.related_ids["available"] == [
+        "comfy_preset",
+        "http_api",
+        "comfy_workflow",
+        "tela",
+    ]
 
     monkeypatch.setattr(settings, "video_provider", "comfy_preset")
     assert registry.provider().name == "comfy_preset"

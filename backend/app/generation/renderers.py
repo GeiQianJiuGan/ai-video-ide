@@ -24,10 +24,16 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 
+from app.core.config import settings
+from app.core.errors import AppError, ErrorCode
+from app.core.logging import get_logger
 from app.generation import intent as gen_intent
 from app.generation.providers import base
 from app.generation.providers.base import PictureBook, VideoRequest, clip_desc
+
+log = get_logger("generation.renderers")
 
 #: 现在发的渲染器。加一家模型只在这里多一个名字 + 一个 `render_*` 函数，别处不动。
 SKILLS: tuple[str, ...] = ("minimax-h3", "generic")
@@ -154,3 +160,63 @@ def render_prompt(skill: str, req: VideoRequest, book: PictureBook) -> str:
         )
         renderer = _RENDERERS[DEFAULT_SKILL]
     return renderer(req, book)
+
+
+def retell(
+    req: VideoRequest,
+    book: PictureBook,
+    source: str,
+    write: Callable[[str], bool],
+) -> None:
+    """把正向 prompt 换成图册格式，并记下这一次到底喂了哪段话、哪几张图。
+
+    **收不到结构化标签的那几条路共用这一份**（两条 ComfyUI 路、Tela）：它们收到的都只是
+    「一串素材 + 一段文字」，所以「第 3 张是张秀才」这件事只能写进 prompt。什么时候该重排、
+    什么时候原样发送必须是同一份答案——各写一遍必然分叉，而分叉的样子恰好是最难查的那一类：
+    一条路上编号对得上、另一条路上两个角色互相串味，界面上却都写着「已生成」。三条判断：
+
+      · `video.ref_labels` 关掉时**原样发送**：那是用户明确说过「别动我的提示词」。图册照旧
+        记进版本参数，只是模型收不到编号——这是一次降级，所以要说出来（硬约束 4）；
+      · **一张要点名的素材都没有时也原样发送**：只有首 / 末帧的镜头在模型端本来就用两个专门的
+        入口表达「画面的头和尾」，prompt 里没有任何 `<Picture n>` 需要对号；
+      · **写不进去时不假装重排过**：`write` 回 False（那份图上根本没有正向提示词入口）时图册
+        照记，`sent_prompt` 保持原样。
+
+    `write` 由各条路自己给：它知道正向 prompt 落在哪儿（预设是 `AIVS_PROMPT` 那个入口、绑定是
+    绑定表里 `prompt` 那一行、Tela 是请求体里的 `prompt`），写进去了回 True。
+    """
+    req.book = book
+    from app.generation.mentions import resolve_request
+
+    linked = resolve_request(req, book)
+    req.sent_prompt = req.prompt
+    if linked:
+        if not write(req.prompt):
+            raise AppError(
+                ErrorCode.INVALID_WORKFLOW,
+                "无法提交素材引用提示词",
+                "当前工作流没有可写的正向提示词入口。",
+                ["为工作流绑定正向提示词入口", "更换支持提示词输入的工作流"],
+            )
+    if not book or (not book.subjects and not req.extra.get("frame_pipeline")):
+        return
+    if not settings.video_ref_labels and not req.extra.get("frame_pipeline"):
+        req.notes.append(
+            "设置里关掉了「参考素材说明」，这一版按原样发送提示词——"
+            f"模型收不到「第几张图是谁」（这一次的图册：{book.listing}）。"
+        )
+        return
+    sent = render_prompt(req.skill, req, book)
+    if not write(sent):
+        log.info("provider.prompt_entry_missing", source=source)
+        return
+    req.sent_prompt = sent
+    req.notes += book.notes
+    req.notes.append(f"提示词已按参考生成格式重排，这一次的图册：{book.listing}。")
+    log.info(
+        "provider.prompt_retold",
+        source=source,
+        pictures=len(book.items),
+        subjects=len(book.subjects),
+        order=book.order_source,
+    )

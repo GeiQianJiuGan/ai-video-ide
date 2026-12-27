@@ -160,6 +160,27 @@ class RefCapacity:
 
 
 @dataclass(frozen=True)
+class ServiceBinding:
+    """「连一个外部服务」那类路（`route.BINDS` 里登记成 `service` 的）解析出来的事实。
+
+    预设那条路绑的是一份图、REST 那条路绑的是一个地址；这一类绑的是**一个正在跑的服务 +
+    这一种镜头在那个服务上用什么**（模型名、透传选项）。这些东西只有适配器自己知道从哪读，
+    所以由它回答（`VideoProvider.service(role)`），路由层只照单收下——一个调用方式的名字
+    都不用认（硬约束 1）。
+
+    `binding` 会整个冻进 `job.params.route.binding`、执行时原样交还给适配器
+    （`req.extra["binding"]`）：中途在配置页换了模型，「重试」不该变成换个模型再跑一遍。
+    **密钥永不进 `binding`**——地址与模型名进档，密钥不进，与「API key 永不回明文」同一条。
+
+    `issues` 是四要素字典（`AppError.to_dict()`），只读路径照常返回、入队门槛抛第一条。
+    """
+
+    base_url: str = ""
+    binding: dict[str, Any] = field(default_factory=dict)
+    issues: list[dict[str, Any]] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
 class WorkflowSpec:
     """用户自己那份 ComfyUI 图 + 绑定表（工作流绑定那条路专用）。
 

@@ -25,7 +25,6 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
-from app.core.config import settings
 from app.core.errors import AppError, ErrorCode
 from app.core.logging import get_logger
 from app.generation import renderers
@@ -94,41 +93,7 @@ class ComfyTasks:
         （预设是 `AIVS_PROMPT` 那个入口，绑定是绑定表里 `prompt` 那一行），
         写进去了回 True。这一层不认识任何入口约定。
         """
-        req.book = book
-        from app.generation.mentions import resolve_request
-
-        linked = resolve_request(req, book)
-        req.sent_prompt = req.prompt
-        if linked:
-            if not write(req.prompt):
-                raise AppError(
-                    ErrorCode.INVALID_WORKFLOW,
-                    "无法提交素材引用提示词",
-                    "当前工作流没有可写的正向提示词入口。",
-                    ["为工作流绑定正向提示词入口", "更换支持提示词输入的工作流"],
-                )
-        if not book or (not book.subjects and not req.extra.get("frame_pipeline")):
-            return
-        if not settings.video_ref_labels and not req.extra.get("frame_pipeline"):
-            req.notes.append(
-                "设置里关掉了「参考素材说明」，这一版按原样发送提示词——"
-                f"模型收不到「第几张图是谁」（这一次的图册：{book.listing}）。"
-            )
-            return
-        sent = renderers.render_prompt(req.skill, req, book)
-        if not write(sent):
-            log.info("provider.prompt_entry_missing", source=source)
-            return
-        req.sent_prompt = sent
-        req.notes += book.notes
-        req.notes.append(f"提示词已按参考生成格式重排，这一次的图册：{book.listing}。")
-        log.info(
-            "provider.prompt_retold",
-            source=source,
-            pictures=len(book.items),
-            subjects=len(book.subjects),
-            order=book.order_source,
-        )
+        renderers.retell(req, book, source, write)
 
     async def _submit_graph(
         self,

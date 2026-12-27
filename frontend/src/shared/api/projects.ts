@@ -80,7 +80,7 @@ export const ROUTE_SOURCE_LABEL: Record<RouteSource, string> = {
  * `preset` 两份预设 / `base_url` 一个地址 / `workflow` 四个能力各一份图。
  * 未知调用方式是空串。
  */
-export type RouteBinds = 'preset' | 'base_url' | 'workflow' | ''
+export type RouteBinds = 'preset' | 'base_url' | 'workflow' | 'service' | ''
 
 /**
  * 一次能喂几个参考素材。**`null` = 不限制，`0` 是有意义的答案**
@@ -109,12 +109,26 @@ export interface RouteCapability {
   preset: string | null
   workflow_id: string | null
   workflow_name: string | null
-  /** REST 那条路才有值；**永不带密钥**。 */
+  /** REST 那条路与 `service` 那类路（Tela）才有值；**永不带密钥**。 */
   base_url: string | null
+  /**
+   * `service` 那类路解析出来的「这种镜头在那个服务上用什么」：模型名与透传选项。
+   * 入队时整个冻进任务参数，执行与重试只读冻结值。其余几条路是空对象。
+   */
+  binding?: RouteBinding
   ready: boolean
   /** 缺什么。四要素形状，suggestions 原样显示（硬约束 4）。 */
   issues: ErrorPayload[]
   slots: RouteSlots
+}
+
+export interface RouteBinding {
+  role?: string
+  /** 空串 = 用服务启动时加载的那个。 */
+  model?: string
+  options?: string[]
+  /** 不是 key=value 的那几行：不会发出去，界面要说出来。 */
+  ignored?: string[]
 }
 
 /**

@@ -14,7 +14,7 @@ export interface Health {
 }
 
 export interface DepStatus {
-  name: 'ffmpeg' | 'comfyui' | 'llm'
+  name: 'ffmpeg' | 'comfyui' | 'tela' | 'llm'
   ok: boolean
   detail: string
   hint: string

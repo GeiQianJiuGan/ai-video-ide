@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 
 from app.core.errors import AppError, ErrorCode
 from app.generation.providers import presets, registry
+from app.services import effective as effective_config
 from app.services.appsettings import app_settings
 
 router = APIRouter(tags=["settings"])
@@ -37,6 +38,12 @@ class ModelsIn(BaseModel):
 @router.get("/settings")
 async def read() -> dict[str, Any]:
     return {**app_settings.snapshot(), "providers": registry.listing()}
+
+
+@router.get("/settings/effective")
+async def effective() -> dict[str, Any]:
+    """「当前生效」：每条链走哪条路、连的是哪儿、绑了什么、缺什么。只读、不出网。"""
+    return await effective_config.effective()
 
 
 @router.patch("/settings")

@@ -1221,6 +1221,9 @@ class GenerationService:
             extra={
                 **(params.get("extra") or {}),
                 "preset": params.get("preset"),
+                #: `service` 那类路入队时冻结的「这种镜头用什么」（模型名、透传选项）。
+                #: 只读冻结值，中途改了配置页，重试仍用当时那一份（硬约束 3）。
+                "binding": (params.get("route") or {}).get("binding") or {},
                 "frame_pipeline": params.get("creation_pipeline") == "frames",
             },
         )

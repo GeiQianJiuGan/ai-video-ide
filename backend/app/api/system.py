@@ -13,6 +13,7 @@ from app.ai.llm import protocols as llm_protocols
 from app.core import ffmpeg as ffmpeg_tool
 from app.core.config import settings
 from app.core.logging import get_logger
+from app.generation.tela import client as tela_client
 
 router = APIRouter(tags=["system"])
 log = get_logger("api.system")
@@ -123,5 +124,9 @@ def _probe_llm() -> DepStatus:
 
 @router.get("/system/deps", response_model=list[DepStatus])
 async def deps() -> list[DepStatus]:
-    ffmpeg, comfy = await asyncio.gather(_probe_ffmpeg(), _probe_comfy())
-    return [ffmpeg, comfy, _probe_llm()]
+    ffmpeg, comfy, tela = await asyncio.gather(_probe_ffmpeg(), _probe_comfy(), tela_client.dep())
+    rows = [ffmpeg, comfy, _probe_llm()]
+    if tela is not None:
+        #: 只在用着的时候出现（见 `tela_client.dep`）：没配 tela 的机器上状态条一个字不变。
+        rows.insert(2, DepStatus(name="tela", **tela))
+    return rows

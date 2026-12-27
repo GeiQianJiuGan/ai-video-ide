@@ -39,6 +39,7 @@ from app.api import sequence as sequence_api
 from app.api import settings as settings_api
 from app.api import story as story_api
 from app.api import system, ws
+from app.api import tela as tela_api
 from app.api import timeline as timeline_api
 from app.api import workflows as workflows_api
 from app.api import world as world_api
@@ -121,6 +122,7 @@ def create_app() -> FastAPI:
 
     app.include_router(system.router, prefix=API_PREFIX)
     app.include_router(settings_api.router, prefix=API_PREFIX)
+    app.include_router(tela_api.router, prefix=API_PREFIX)
     app.include_router(fs_api.router, prefix=API_PREFIX)
     app.include_router(onboarding_api.router, prefix=API_PREFIX)
     app.include_router(projects_api.router, prefix=API_PREFIX)

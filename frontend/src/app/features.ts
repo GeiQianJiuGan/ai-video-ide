@@ -16,6 +16,7 @@ import type { Component } from 'vue'
 import {
   Boxes,
   Clapperboard,
+  Cpu,
   Film,
   FolderTree,
   Gauge,
@@ -151,6 +152,28 @@ const APP_DEFS: FeatureDef[] = [
     },
     actions: [{ label: '导入预设 Workflow', hint: '上传 ComfyUI 的 API 格式 json', primary: true }],
     outcome: ['项目可绑定一份明确的生成图', '同一份预设可复用于多个项目'],
+  },
+  {
+    id: 'tela',
+    route: 'tela',
+    title: 'Tela 引擎',
+    purpose: '连接本机运行的 tela（MiniMax H3 专用引擎）：地址、模型库、模型视图与启动命令',
+    group: 'app',
+    icon: Cpu,
+    milestone: 'M2',
+    ready: true,
+    requires: ['backend'],
+    panels: {
+      main: {
+        title: 'Tela 配置',
+        body: '地址与连接状态、本地 tela 目录、模型来源、模型视图、出片参数',
+      },
+    },
+    actions: [
+      { label: '测试连接', hint: '连 tela serve 的 /health 与 /v1/models', primary: true },
+      { label: '同步模型视图', hint: '把散落各处的模型硬链接成 tela 认的目录' },
+    ],
+    outcome: ['不用工作流就能用 tela 出 H3 镜头', '一眼看清连的是哪儿、用的是哪个模型'],
   },
 ]
 
@@ -593,7 +616,7 @@ export function featuresOf(group: GroupId): Feature[] {
  * 左栏顶上的「← 项目列表」。工程内要取库里的东西走各页的「从素材库采用」
  * （角色 / 地点 / 道具在各自的页面，素材文件在资产库页），不必掉出工程再回来。
  */
-export const APP_NAV = ['projects', 'library', 'presets'] as const
+export const APP_NAV = ['projects', 'library', 'presets', 'tela'] as const
 
 /**
  * 项目内导航顺序：按创作流程走，而不是按字母。
@@ -639,6 +662,7 @@ export const NAV_LABEL: Record<string, string> = {
   projects: '项目',
   library: '素材库',
   presets: '预设 Workflow',
+  tela: 'Tela',
   dashboard: '概览',
   characters: '角色',
   locations: '场景',

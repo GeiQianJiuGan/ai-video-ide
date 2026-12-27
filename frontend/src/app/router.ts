@@ -99,6 +99,11 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/features/preset/PresetsView.vue'),
   },
   {
+    path: '/tela',
+    name: 'tela',
+    component: () => import('@/features/tela/TelaView.vue'),
+  },
+  {
     path: '/workflows',
     name: 'global-workflows',
     redirect: { name: 'presets' },

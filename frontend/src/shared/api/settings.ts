@@ -254,11 +254,40 @@ export interface PresetListing {
   purposes: PresetPurposes
 }
 
+/** 「当前生效」表的一行：一条链走哪条路、连的是哪儿、绑了什么、缺什么。 */
+export interface EffectiveRow {
+  id: string
+  group: string
+  title: string
+  provider: string
+  /** `project` / `settings` / `default`：这个答案是谁给的。 */
+  provider_source: string
+  target: string
+  /** 这条路绑的那样东西叫什么（预设 / 配方 / 工作流 / 地址 / 模型），没有就是空串。 */
+  bound_label: string
+  bound: string
+  bound_detail: string
+  ready: boolean
+  /** 真 = 没配也不是故障（手动那条路走得通）。 */
+  optional: boolean
+  issue: { title: string; detail: string; suggestions: string[] } | null
+  /** 去哪儿改：`page` 是路由名，`section` 是设置页里那一组的 id。 */
+  where: { page: string; section: string; label: string }
+  slots?: { image: number | null; video: number | null; audio: number | null; detail: string }
+}
+
+export interface EffectiveConfig {
+  rows: EffectiveRow[]
+  note: string
+}
+
 export type SettingsPatch = Record<string, string | number | boolean | null>
 
 export const settingsApi = {
   get: () => api.get<SettingsSnapshot>('/settings'),
   patch: (patch: SettingsPatch) => api.patch<SettingsSnapshot>('/settings', patch),
+  /** 「当前生效」：把散在各处的配置合起来说一遍。只读、不出网。 */
+  effective: () => api.get<EffectiveConfig>('/settings/effective'),
   probe: (what: 'llm' | 'video' | 'image') => api.post<ProbeResult>('/settings/probe', { what }),
   /**
    * 自动获取某一项的候选取值（LLM 模型 / 出图模型）。

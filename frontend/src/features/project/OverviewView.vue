@@ -720,6 +720,29 @@ function duration(sec: number): string {
                   </RouterLink>
                 </template>
 
+                <!-- 连外部服务的那一类（Tela）：地址与两种镜头各用哪个模型都在「Tela 引擎」页配，
+                     这里只照解析结果说「连的是哪儿、每种镜头用什么」。 -->
+                <template v-else-if="routeInfo.binds === 'service'">
+                  <p class="text-fg-2 mt-1 text-2xs break-words">
+                    这条路不需要工作流：镜头的意图（提示词、参考素材、首末帧、时长）直接交给外部运行的服务。
+                  </p>
+                  <p class="text-fg-4 mt-1 text-2xs break-words">
+                    地址：{{ routeInfo.capabilities[0]?.base_url || '还没配' }}
+                  </p>
+                  <ul class="text-fg-4 mt-1 space-y-px text-2xs">
+                    <li v-for="cap in routeInfo.capabilities" :key="`svc-${cap.capability}`">
+                      · {{ cap.capability_label }}：{{
+                        cap.binding?.model || '用服务启动时加载的那个模型'
+                      }}<template v-if="cap.binding?.options?.length">
+                        （{{ cap.binding.options.join('，') }}）</template
+                      >
+                    </li>
+                  </ul>
+                  <RouterLink :to="{ name: 'tela' }" class="text-accent mt-1 inline-block text-2xs">
+                    去「Tela 引擎」页配地址与模型
+                  </RouterLink>
+                </template>
+
                 <!-- 两条能力一字不差地报同一条时（缺地址这种整条路的问题），摆在上面说一次。
                      逐条重复不是「更完整」：同样四条 suggestions 连着印两遍，用户会以为那是
                      两个不同的问题。 -->

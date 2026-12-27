@@ -30,6 +30,7 @@ from app.core.errors import AppError, ErrorCode
 from app.core.logging import get_logger
 from app.generation import renderers
 from app.generation.providers import image as image_protocols
+from app.generation.providers import registry
 from app.persistence.models import utc_now
 
 log = get_logger("appsettings")
@@ -67,6 +68,7 @@ GROUPS: tuple[tuple[str, str], ...] = (
     ("director", "AI 导演（免确认、一键全流程与长任务）"),
     ("prompt", "AI 提示词"),
     ("video", "视频生成 API"),
+    ("tela", "Tela（MiniMax H3 本地引擎）"),
     ("audio", "音源生成（配音 / 环境音）"),
     ("image", "图片生成 API（角色 / 场景 / 道具参考图）"),
     ("refine", "二次处理（超分 / 插帧）"),
@@ -232,9 +234,11 @@ FIELDS: tuple[FieldSpec, ...] = (
         "video",
         "调用方式",
         "enum",
-        ("comfy_preset", "http_api", "comfy_workflow"),
-        ("ComfyUI 预设（默认）", "通用 REST API", "ComfyUI 工作流绑定（兼容）"),
-        "comfy_preset 走模型端保存的图；http_api 走通用合同；comfy_workflow 是旧的绑定路径。",
+        # 可选值来自注册表（`registry.BUILTIN`）：以前这里另写了一份，加一条路就得记得改两处。
+        tuple(registry.names()),
+        tuple(registry.LABELS.get(name, name) for name in registry.names()),
+        "comfy_preset 走模型端保存的图；http_api 走通用合同；comfy_workflow 按绑定表填你自己的图；"
+        "tela 交给外部运行的 tela serve（在「Tela 引擎」页配地址与模型）。",
     ),
     FieldSpec(
         "video.base_url",
@@ -312,6 +316,67 @@ FIELDS: tuple[FieldSpec, ...] = (
             "generic 是一线自由文本模型的散文兜底。它与「调用方式」是两件事——ComfyUI 预设路也要"
             "选它，因为那条路不知道你跑的是什么模型。老镜头没有「导演意图」时按原样发送，不受影响。"
         ),
+    ),
+    # --- Tela：**全部归「Tela 引擎」页管**（`managed="tela"`），设置页不再画第二份输入框——
+    # 地址、本地目录、模型视图、两种镜头各用哪个模型，是同一张页面上互相牵连的几件事
+    # （选了目录才读得到 preset、建好视图才列得出模型），拆到两处只会两边对不上。
+    FieldSpec(
+        "tela.base_url",
+        "tela_base_url",
+        "tela",
+        "服务地址",
+        impact="tela serve 的地址，例如 http://127.0.0.1:8190。本工具只连它，不负责启动。",
+        managed="tela",
+    ),
+    FieldSpec("tela.api_key", "tela_api_key", "tela", "API Key", "secret", managed="tela"),
+    FieldSpec(
+        "tela.home",
+        "tela_home",
+        "tela",
+        "本地 tela 目录",
+        impact="只用来读版本、自带 preset、跑体检、拼启动命令；出片只认上面的地址。",
+        managed="tela",
+    ),
+    FieldSpec(
+        "tela.models_view",
+        "tela_models_view",
+        "tela",
+        "模型视图目录",
+        impact="照 tela 的目录布局摆好的硬链接目录，启动 tela 时 --models 指向它。",
+        managed="tela",
+    ),
+    FieldSpec(
+        "tela.model",
+        "tela_model",
+        "tela",
+        "主模型",
+        impact="所有配方共用的主模型（模型视图里的文件名）。留空 = 用 tela 启动时加载的那个。",
+        managed="tela",
+    ),
+    FieldSpec(
+        "tela.loras",
+        "tela_loras",
+        "tela",
+        "LoRA",
+        "text",
+        impact="所有配方共用的 LoRA，每行一个 文件名:强度。只能在启动 tela 时带上。",
+        managed="tela",
+    ),
+    FieldSpec(
+        "tela.r2v_recipe",
+        "tela_r2v_recipe",
+        "tela",
+        "普通镜头用的配方",
+        impact="留空 = 不用配方，照 tela 启动时的设置出片。配方在「Tela 引擎」页管理。",
+        managed="tela",
+    ),
+    FieldSpec(
+        "tela.flf_recipe",
+        "tela_flf_recipe",
+        "tela",
+        "衔接与转场用的配方",
+        impact="留空 = 不用配方。首尾帧往往要 FL2VA 那一类模型与它自己的采样阶梯。",
+        managed="tela",
     ),
     # --- 音源：与视频**完全独立的一套**。声音那条链跑的往往是另一台机器 / 另一个服务
     # （TTS 在 CPU 上就够，视频要 24G 显存），所以地址、密钥、超时、预设都不共用。

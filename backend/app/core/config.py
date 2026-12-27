@@ -114,6 +114,29 @@ class Settings(BaseSettings):
     # 真要分开时改 video_base_url 那一套即可，多一套配置只会多一处对不上。
     refine_preset: str = ""
 
+    # --- Tela：MiniMax H3 专用的本地推理引擎（`tela serve`，OpenAI 兼容的 /v1/videos）---
+    # **只连外部地址，本工具不负责起停它**：tela 常驻显存、要选 checkpoint / LoRA / 显存预算，
+    # 这些都写在它自己的启动命令里（「Tela 引擎」页能照着模型视图拼出那条命令）。
+    # 选了 video.provider = tela 的工程把镜头交给它；地址留空时入队那道门槛直接说缺什么。
+    tela_base_url: str = ""  # 例如 http://127.0.0.1:8190（别用 8765，那是本工具开发期的端口）
+    tela_api_key: str = ""  # 对应 tela 的 TELA_API_KEY；tela 没开鉴权就留空
+    # 本机上 tela 的安装目录：**只用来**读版本、读它自带的 presets、跑 `tela doctor`、拼启动命令。
+    # 留空不影响出片——出片只认上面那个地址。
+    tela_home: str = ""
+    # 模型视图目录：照 tela 要的 diffusion_models / loras / text_encoders / vae 布局，
+    # 里面每个文件都是指向你原模型的**硬链接**（不复制、不占额外空间）。启动 tela 时
+    # `--models` 指向它。为什么需要它见 `app/generation/tela/view.py` 开头那段。
+    tela_models_view: str = ""
+    # 两种镜头各用哪一份**配方**（`app/generation/tela/recipes.py`：主模型 + LoRA + 采样选项）。
+    # 留空 = 不用配方，照 tela 启动时的设置出片。配方名是内置的、tela 自带 preset 读出来的
+    # （`tela.` 开头）或你自己存的。入队时解析成模型名 + 选项并冻结，之后改配方不影响重试。
+    # **主模型与 LoRA 只选一次，所有配方共用**（配方只管怎么采样；配方里单独写了主模型的才盖掉它）。
+    # LoRA 每行一个 `文件名:强度[:fold|branch]`，只能在启动 tela 时带上，所以会写进启动命令。
+    tela_model: str = ""
+    tela_loras: str = ""
+    tela_r2v_recipe: str = ""
+    tela_flf_recipe: str = ""
+
     # --- 音频生成：与视频**各是一条路**，不共用一个 provider 名字 ---
     # AI 生成的视频那条音轨往往很差，而以前想换掉它只能重跑整个视频。音频独立成链之后，
     # 声音是同一个镜头上 kind="audio" 的另一版（`shot.current_audio_version_id`），

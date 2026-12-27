@@ -58,6 +58,13 @@ WAY_OUT_WORKFLOW = (
 )
 
 
+WAY_OUT_SERVICE = (
+    "把这个工程的调用方式改成「ComfyUI 预设」，再在设置页的「二次处理」里选一份标了"
+    " AIVS_SOURCE_VIDEO 的图",
+    "或改成「通用 REST API」：那份合同里本来就有 source_video 这一项",
+)
+
+
 def _require_kind(kind: str) -> str:
     if kind not in REFINE_KINDS:
         raise AppError(
@@ -127,6 +134,15 @@ def _route_bill(r: Route, kind: str, override: str | None) -> dict[str, Any]:
                 "「源视频」这个入口，接不了要处理的那一段画面。"
             ),
             "how_to": WAY_OUT_WORKFLOW,
+        }
+    if r.binds == "service":
+        #: 连外部服务的那一类（现在是 Tela）：适配器还没有接「把这一段再过一遍」这种请求，
+        #: 在账单里就说清，不让它排进队列再失败。
+        return {
+            "preset": None,
+            "ready": False,
+            "detail": f"当前调用方式是「{r.label}」，这条路暂时做不了二次处理。",
+            "how_to": WAY_OUT_SERVICE,
         }
     if not r.ready:
         #: 这条路自己就没配好（REST 上唯一会缺的就是地址）。四要素已经由 `route` 说全了，

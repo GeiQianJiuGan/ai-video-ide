@@ -65,6 +65,7 @@ function depColor(ok: boolean): string {
 const DEP_LABEL: Record<string, string> = {
   ffmpeg: 'FFmpeg',
   comfyui: 'ComfyUI',
+  tela: 'Tela',
   llm: 'LLM',
 }
 </script>

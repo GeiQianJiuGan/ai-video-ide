@@ -109,6 +109,10 @@ class Route:
     #: provider 是「提交给谁」，skill 是「按谁的形状排 prompt」，所以 ComfyUI 预设路照样要选它
     #: （那条路根本不知道你跑的是什么模型，见硬约束 1）。入队时和 provider 一起冻进版本参数。
     skill: str = ""
+    #: `service` 那类路解析出来的「这种镜头在那个服务上用什么」（模型名、透传选项）。
+    #: 整个冻进任务参数、执行时原样交还给适配器——中途改了配置页，重试仍用当时那一份。
+    #: **密钥永不在这里**。
+    binding: dict[str, Any] = field(default_factory=dict)
     ready: bool = True
     #: 缺什么。四要素形状（`AppError.to_dict()`），前端原样显示 suggestions。
     issues: list[dict[str, Any]] = field(default_factory=list)
@@ -127,6 +131,7 @@ class Route:
             "workflow_name": self.workflow_name,
             "base_url": self.base_url,
             "skill": self.skill,
+            "binding": self.binding,
             "ready": self.ready,
             "issues": self.issues,
         }
@@ -147,6 +152,7 @@ class Route:
             "preset": self.preset,
             "base_url": self.base_url,
             "skill": self.skill,
+            "binding": self.binding,
         }
 
 
@@ -349,6 +355,9 @@ BINDS: dict[str, str] = {
     "comfy_preset": "preset",
     "http_api": "base_url",
     "comfy_workflow": "workflow",
+    #: 连一个外部运行的服务（地址 + 这种镜头用的模型 / 选项），绑什么由适配器回答
+    #: （`registry.service_of`）。界面照它画「去哪个配置页」，不写死服务的名字。
+    "tela": "service",
 }
 
 
@@ -399,11 +408,24 @@ def _pick_provider(project: Project) -> tuple[str, str, list[dict[str, Any]]]:
         return chosen, source, issues
 
 
+@dataclass(frozen=True)
+class _AppLevel:
+    """没有工程时的替身：每一列都留空 = 一切跟随设置页（`app_route()` 用）。"""
+
+    generation_mode: str = ""
+    render_skill: str = ""
+    preset_name: str | None = None
+    r2v_preset_name: str | None = None
+    flf_preset_name: str | None = None
+    width: int = 0
+    height: int = 0
+
+
 async def _resolve(
-    pid: str,
+    pid: str | None,
     capability: str,
     *,
-    project: Project | None = None,
+    project: Project | _AppLevel | None = None,
     preset: str | None = None,
     workflow_id: str | None = None,
 ) -> tuple[Route, GlobalWorkflow | None]:
@@ -418,6 +440,7 @@ async def _resolve(
     binds = BINDS.get(provider_name, "")
     preset_name: str | None = None
     base_url: str | None = None
+    binding: dict[str, Any] = {}
     row: GlobalWorkflow | None = None
     if binds == "preset":
         preset_name = preset_name_of(project, capability, preset)
@@ -427,10 +450,25 @@ async def _resolve(
         base_url = (settings.video_base_url or "").strip().rstrip("/") or None
         if base_url is None:
             issues.append(missing_base_error().to_dict())
+    elif binds == "service":
+        #: 地址、模型、选项都由适配器回答（它知道从哪读），这里照单收下、一个名字都不认。
+        service = registry.service_of(provider_name, preset_role(capability))
+        base_url = service.base_url or None
+        #: 工程的画幅一起交给适配器：这类服务没有一份图替它定宽高，不给的话竖屏工程会按
+        #: 服务自己的默认画幅（横屏）出片。给的是事实（宽、高），怎么换算成它认的尺寸是它的事。
+        binding = {
+            **service.binding,
+            "canvas": {"width": int(project.width or 0), "height": int(project.height or 0)},
+        }
+        issues.extend(service.issues)
     elif binds == "workflow":
         try:
-            row = await workflows.resolve(
-                pid, WORKFLOW_CAPABILITY.get(capability, capability), workflow_id
+            wanted = WORKFLOW_CAPABILITY.get(capability, capability)
+            row = (
+                await workflows.resolve(pid, wanted, workflow_id)
+                if pid is not None
+                #: 不带工程：直接问应用级那份默认图（工程一条都没绑时退到的也是它）。
+                else await workflows._resolve_global(wanted, workflow_id)
             )
         except AppError as exc:
             #: 「这个能力还没绑图」/「那份图没校验过」——`workflows.resolve()` 已经把四要素
@@ -448,10 +486,23 @@ async def _resolve(
         workflow_name=row.name if row is not None else None,
         base_url=base_url,
         skill=skill_name_of(project),
+        binding=binding,
         ready=not issues,
         issues=issues,
     )
     return route, row
+
+
+async def app_route(capability: str) -> tuple[Route, RefCapacity]:
+    """**不带工程**的那一份：没有单独选过的工程（也就是绝大多数工程）会怎么出片。
+
+    设置页顶上那张「当前生效」表用它：那一页没有工程上下文，而用户要看的正是「我在这儿配的
+    这些，合起来到底会走哪条路、绑没绑上」。与带工程的解析是**同一段代码**（`_resolve`），
+    只是工程那几列全当成留空——两处各写一遍的话，设置页说就绪、进了工程却说缺东西。
+    **只读、绝不抛。**
+    """
+    route, row = await _resolve(None, capability, project=_AppLevel())
+    return route, _capacity(route, row)
 
 
 async def resolve(

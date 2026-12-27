@@ -13,7 +13,7 @@ AI Video Studio（`aivs`）：桌面端优先的 AI 原生长视频制作工作�
    （`text2image` / `image2video` / `first_last_frame` / `upscale`）与 provider 名。知道 ComfyUI
    存在的只有 `providers/comfy_*.py`（共用 `comfy_base.py`）与 `app/generation/comfy/*`
    （外加两处兼容 / 只读用途：`services/workflows.py` 导入与校验那份图、`services/overview.py`
-   探测服务在不在）。**全后端按调用方式的名字分岔只有一处**：`services/route.py::BINDS`
+   探测服务在不在）。同理，知道 tela 存在的只有 `providers/tela.py` 与 `app/generation/tela/*`。**全后端按调用方式的名字分岔只有一处**：`services/route.py::BINDS`
    （「这条路要绑什么」那张表，界面照 `binds` 画控件）——service 层与前端一个名字都不写死。
    **走哪条路是入队时解析一次并冻结进 `job.params.route`，执行与重试只读冻结值**
    （见下面生成层那段的「工程路由」）。
@@ -417,6 +417,22 @@ kind / priority / included / reason / **media**（`image` / `video` / `audio`，
   采用是单向复制，库不该回头盖掉工程里改过的话。
   账单上每条都显示这句话（`features/story/ShotView.vue` 与 `features/flow/SceneWorkbench.vue`），
   空的标「没有描述 · 模型只看到一个文件名」——判断用后端的 `desc_missing`，前端不算第二遍。
+
+**Tela = 第四条出片路**（`providers/tela.py` + `app/generation/tela/{client,library,view,local,recipes}.py`
++ `api/tela.py`，前端 `features/tela/`「Tela 引擎」页，详见 docs/05 §4.5——那一节的事实都对着真的 tela
+0.5.18 与它的源码核实过）：交给**外部运行**的 `tela serve`，**本工具不起停它**，也不需要工作流。
+`route.BINDS["tela"] = "service"`：地址与绑定由适配器的 `service(role)` 回答，解析出的 `binding`
+（配方、主模型、采样选项、工程画幅）冻进 `job.params.route.binding`（硬约束 3），密钥永不进档。
+四条别踩的：**图片编号是参考图在前、首末帧在后**（与 ComfyUI 官方节点相反，`tela._book_of`）；
+**LoRA / 量化 / 显存预算只能写进启动命令**，HTTP 上按请求给会 400（`recipes.STARTUP_ONLY`）；
+**主模型与 LoRA 只选一次**（`tela.model` / `tela.loras`，下拉框），配方只管怎么采样；
+**模型视图不收非 ASCII 文件名**（tela 读到就崩）。`tela.*` 设置全部 `managed="tela"`，只在「Tela 引擎」页画。
+模型视图 = 照 tela 目录布局拼的**硬链接**目录：先账单再同步、只动自己建的、最后一份数据不自动删。
+
+**「当前生效」**（`services/effective.py` → `GET /settings/effective`，前端 `shared/ui/EffectiveConfig.vue`，
+摆在设置页顶上）：把散在各处的配置合起来说一遍——每条链走哪条路、连的是哪儿、绑了什么、缺什么。
+**一条规则都不新写**：视频两行来自 `route.app_route()`（与工程里那次解析是同一段 `_resolve`，工程那几列
+全当留空），其余来自 `presets.purposes()` / `llm.status()`。只读、不出网、绝不抛。
 
 **生成层 = 两级场景系统 + 工程路由 + provider 适配层**（不再是「Workflow 为中心」）：
 

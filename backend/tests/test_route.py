@@ -209,12 +209,12 @@ def test_the_options_list_offers_follow_the_settings_page_first(
         "binds": "",
     }
     rest = body["options"][1:]
-    assert [o["name"] for o in rest] == ["comfy_preset", "http_api", "comfy_workflow"]
+    assert [o["name"] for o in rest] == ["comfy_preset", "http_api", "comfy_workflow", "tela"]
     assert all(o["inherit"] is False for o in rest)
     assert all(o["legacy"] is False for o in rest), "三条路一视同仁，没有「兼容选项」"
     assert all(o["label"] for o in rest)
     #: 「要改成哪一条才会绑图」得由后端回答，否则 `comfy_workflow` 又写死进前端了。
-    assert [o["binds"] for o in rest] == ["preset", "base_url", "workflow"]
+    assert [o["binds"] for o in rest] == ["preset", "base_url", "workflow", "service"]
     assert [c["capability_label"] for c in body["capabilities"]] == [
         "普通镜头（图生视频）",
         "衔接与转场（首尾帧）",
@@ -321,7 +321,7 @@ def test_one_route_has_exactly_one_name() -> None:
     assert err.code is ErrorCode.VALIDATION_ERROR
     assert err.status_code == 422, "写入侧该挡就挡"
     assert four_elements(err.to_dict())["title"] == "不认识这个调用方式"
-    assert err.related_ids["available"] == ["comfy_preset", "http_api", "comfy_workflow"]
+    assert err.related_ids["available"] == ["comfy_preset", "http_api", "comfy_workflow", "tela"]
     assert any("跟随设置页" in s for s in err.suggestions), "留空那条出路必须写出来"
 
 
@@ -541,6 +541,7 @@ def test_the_resolved_route_is_frozen_into_the_job(client: TestClient, pid: str)
         "preset",
         "base_url",
         "skill",
+        "binding",
     }, "`ready` / `issues` 说的是解析那一刻缺什么，冻进去会被当成这次任务的失败原因"
     assert (frozen["provider"], frozen["source"]) == ("http_api", "settings")
     assert frozen["capability"] == "image2video"

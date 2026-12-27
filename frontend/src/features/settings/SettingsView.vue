@@ -17,7 +17,8 @@
  *
  * 左栏那一级菜单见下面 `sections` 那段：设置面板已经十几块，靠滚轮找一组是在碰运气。
  */
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { RouterLink } from 'vue-router'
 import {
   Check,
   ChevronRight,
@@ -35,6 +36,7 @@ import AppBadge from '@/shared/ui/AppBadge.vue'
 import ErrorPanel from '@/shared/ui/ErrorPanel.vue'
 import StatusDot from '@/shared/ui/StatusDot.vue'
 import PresetDefaults from '@/shared/ui/PresetDefaults.vue'
+import EffectiveConfig from '@/shared/ui/EffectiveConfig.vue'
 import { SOURCE_LABEL, type SettingField, type SettingGroup } from '@/shared/api/settings'
 import { useSettingsStore } from '@/stores/settings'
 import { useSystemStore } from '@/stores/system'
@@ -47,6 +49,7 @@ const tour = useTourStore()
 const DEP_TITLE: Record<string, string> = {
   ffmpeg: 'FFmpeg — 抽帧 / 代理转码 / 导出',
   comfyui: 'ComfyUI — 视频与图像生成',
+  tela: 'Tela — MiniMax H3 本地引擎（只连外部地址）',
   llm: 'LLM — AI 协作（可选，非必需）',
 }
 
@@ -55,7 +58,7 @@ const GROUP_HINT: Record<string, string> = {
   prompt:
     '「AI 拆出来的场景不够好」多半是这段话不够好，所以它可改。留空 = 用内置默认；JSON 输出形状由系统始终追加，改不坏。',
   video:
-    'comfy_preset 直接连 ComfyUI 并按节点标题注参数，模型端的图由模型端维护；http_api 走通用合同。',
+    'comfy_preset 直接连 ComfyUI 并按节点标题注参数，模型端的图由模型端维护；http_api 走通用合同；tela 交给外部运行的 tela serve，不需要工作流。',
   image:
     '角色四视图 / 地点参考图 / 道具图 / 镜头首末帧候选走这一族。不配也行——素材图照旧可以手动上传，只是 AI 那条「顺带出一张图」会跳过并说明原因。',
   comfy: 'comfy_preset 方式下的目标地址，同时也是节点探测与状态栏用的那一个。',
@@ -83,7 +86,12 @@ const EXTRA_TITLE = {
   events: '实时事件（最近 200 条）',
 } as const
 
+/** 顶上那张「当前生效」表的标题（菜单与面板共用一份字）。 */
+const EFFECTIVE_TITLE = '当前生效（现在到底用的是什么）'
+
 const advanced = ref(false)
+/** 保存之后那张表要重算：它说的就是「这些设置合起来会怎样」。 */
+const effectiveTable = ref<{ load: () => Promise<void> } | null>(null)
 
 /**
  * 左栏那一级菜单。设置已经十几块面板，靠滚轮找「出图那一族在哪」是在碰运气。
@@ -108,6 +116,7 @@ const active = ref('')
 const groups = computed<SettingGroup[]>(() => cfg.groups.filter((g) => cfg.fieldsOf(g.id).length))
 
 const sections = computed<SettingGroup[]>(() => [
+  { id: 'effective', title: EFFECTIVE_TITLE },
   ...groups.value,
   ...Object.entries(EXTRA_TITLE).map(([id, title]) => ({ id, title })),
 ])
@@ -162,6 +171,11 @@ function onScroll(): void {
   }
   active.value = current || list[0]?.id || ''
 }
+
+watch(
+  () => cfg.savedAt,
+  () => void effectiveTable.value?.load(),
+)
 
 onMounted(async () => {
   await cfg.load().catch(() => {})
@@ -258,6 +272,16 @@ function fillBuiltin(field: SettingField): void {
         </AppButton>
       </div>
 
+      <!-- 当前生效：把下面十几组设置合起来说一遍——走哪条路、连的是哪儿、绑了什么、缺什么 -->
+      <AppPanel
+        :ref="(el) => setSection('effective', el)"
+        :title="EFFECTIVE_TITLE"
+        class="mb-2"
+        :scroll="false"
+      >
+        <EffectiveConfig ref="effectiveTable" @jump="jump" />
+      </AppPanel>
+
       <!-- 可写配置：一组一块 -->
       <AppPanel
         v-for="group in groups"
@@ -285,6 +309,14 @@ function fillBuiltin(field: SettingField): void {
           class="text-fg-4 border-line-1 border-b px-3 py-1.5 text-2xs"
         >
           {{ GROUP_HINT[group.id] }}
+          <!-- Tela 的地址、模型与视图全归「Tela 引擎」页（`managed="tela"`），这里只指个路 -->
+          <RouterLink
+            v-if="group.id === 'video'"
+            :to="{ name: 'tela' }"
+            class="text-accent ml-1 whitespace-nowrap"
+          >
+            去「Tela 引擎」页配 tela
+          </RouterLink>
         </p>
         <!-- 协议的能力说明来自后端的协议表：加一个协议不用改这一页 -->
         <p

@@ -17,22 +17,31 @@ from typing import Any
 from app.core.config import settings
 from app.core.errors import AppError, ErrorCode
 from app.generation.providers import audio, image, presets
-from app.generation.providers.base import AudioProvider, RefCapacity, VideoProvider
+from app.generation.providers.base import (
+    AudioProvider,
+    RefCapacity,
+    ServiceBinding,
+    VideoProvider,
+)
 from app.generation.providers.comfy_preset import ComfyPresetProvider
 from app.generation.providers.comfy_workflow import ComfyWorkflowProvider
 from app.generation.providers.http_api import HttpApiProvider
+from app.generation.providers.tela import TelaVideoProvider
 
 #: 名字 → 构造函数。新增适配器只需要在这里加一行 + 在 config 的注释里写清它是什么。
 BUILTIN: dict[str, Any] = {
     "comfy_preset": ComfyPresetProvider,
     "http_api": HttpApiProvider,
     "comfy_workflow": ComfyWorkflowProvider,
+    #: 外部运行的 `tela serve`（MiniMax H3 专用引擎）。只连地址，不需要工作流。
+    "tela": TelaVideoProvider,
 }
 
 LABELS = {
     "comfy_preset": "ComfyUI 预设（默认）",
     "http_api": "通用 REST API",
     "comfy_workflow": "ComfyUI 工作流绑定",
+    "tela": "Tela 本地引擎（MiniMax H3）",
 }
 
 _cache: dict[str, VideoProvider] = {}
@@ -86,6 +95,19 @@ def ref_capacity(name: str | None = None) -> RefCapacity:
     except AppError:
         #: 不认识的调用方式：设置页那边会用四要素错误说清楚，这里不跟着把只读页面打断。
         return RefCapacity(None, chosen, "读不到这条调用方式的参考素材槽位，先不限数量。")
+
+
+def service_of(name: str, role: str) -> ServiceBinding:
+    """「连一个外部服务」那类路（`route.BINDS` 里是 `service`）这一种镜头绑的是什么。
+
+    只有路由层在 `binds == "service"` 时才问它，所以这里不再判一遍「这条路是不是那一类」；
+    适配器从哪读地址、模型、选项是它自己的事（硬约束 1）。**绝不抛**：不认识的名字由路由层的
+    `normalize()` 先说过了，这里回一条空绑定。
+    """
+    try:
+        return provider(name).service(role)
+    except AppError as exc:
+        return ServiceBinding("", {}, [exc.to_dict()])
 
 
 def reset() -> None:

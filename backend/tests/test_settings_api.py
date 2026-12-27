@@ -141,8 +141,8 @@ def test_all_three_routes_are_offered_alike(client: TestClient) -> None:
     按工程 + 能力回答，不是设置页这一层的事。
     """
     rows = {p["name"]: p for p in client.get("/api/v1/settings").json()["providers"]}
-    assert list(rows) == ["comfy_preset", "http_api", "comfy_workflow"]
-    assert [row["legacy"] for row in rows.values()] == [False, False, False]
+    assert list(rows) == ["comfy_preset", "http_api", "comfy_workflow", "tela"]
+    assert [row["legacy"] for row in rows.values()] == [False] * len(rows)
     assert rows["comfy_workflow"]["label"] == "ComfyUI 工作流绑定"
 
 

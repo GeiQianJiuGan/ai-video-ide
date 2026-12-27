@@ -40,7 +40,8 @@ def _bound_of(row: dict[str, Any]) -> str:
     **按事实读，不按名字分岔**（硬约束 1）：哪一个字段有值就说它，所以以后加一条路
     （比如另一个云服务）只要 `route.Route` 上有它绑的东西，这里一行都不用改。
     """
-    return str(row.get("preset") or row.get("workflow_name") or row.get("base_url") or "")
+    model = str((row.get("binding") or {}).get("model") or "")
+    return str(row.get("preset") or row.get("workflow_name") or model or row.get("base_url") or "")
 
 
 def _route_detail(label: str, r2v: dict[str, Any], flf: dict[str, Any]) -> str:
