@@ -661,7 +661,7 @@ export const PROJECT_ADVANCED_FEATURES: Feature[] = FEATURES.filter(
 export const NAV_LABEL: Record<string, string> = {
   projects: '项目',
   library: '素材库',
-  presets: '预设 Workflow',
+  presets: '预设',
   tela: 'Tela',
   dashboard: '概览',
   characters: '角色',

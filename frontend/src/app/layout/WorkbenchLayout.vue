@@ -123,13 +123,18 @@ onUnmounted(() => {
       <main class="bg-base-0 flex min-h-0 min-w-0 flex-1 flex-col">
         <div
           v-if="externalChange"
-          class="border-b border-indigo-400/30 bg-indigo-500/10 px-4 py-2 text-xs"
+          class="border-accent/30 bg-accent/10 text-fg-1 flex items-center gap-3 border-b px-4 py-2 text-xs"
         >
-          外部 AI 更新了当前项目。
-          <button class="ml-3 text-indigo-300 underline" @click="refreshExternalChanges">
+          <span>外部 AI 更新了当前项目。</span>
+          <button
+            class="text-accent-hi hover:underline font-medium"
+            @click="refreshExternalChanges"
+          >
             保存当前草稿并刷新
           </button>
-          <button class="ml-3 text-slate-400" @click="externalChange = false">稍后查看</button>
+          <button class="text-fg-3 hover:text-fg-1" @click="externalChange = false">
+            稍后查看
+          </button>
         </div>
         <RouterView :key="viewRevision" />
       </main>

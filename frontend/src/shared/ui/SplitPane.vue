@@ -28,8 +28,8 @@ withDefaults(
     <template v-for="(size, i) in sizes" :key="i">
       <SplitterResizeHandle
         v-if="i > 0"
-        class="bg-line-1 hover:bg-accent/60 data-[state=drag]:bg-accent shrink-0 transition-colors"
-        :class="direction === 'horizontal' ? 'w-px cursor-col-resize' : 'h-px cursor-row-resize'"
+        class="bg-line-1 hover:bg-accent/70 data-[state=drag]:bg-accent relative shrink-0 transition-colors"
+        :class="direction === 'horizontal' ? 'w-0.5 cursor-col-resize' : 'h-0.5 cursor-row-resize'"
       />
       <SplitterPanel
         :default-size="size"

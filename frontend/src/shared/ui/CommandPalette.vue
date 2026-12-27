@@ -145,41 +145,57 @@ function pick(index: number): void {
 <template>
   <DialogRoot :open="open" @update:open="emit('update:open', $event)">
     <DialogPortal>
-      <DialogOverlay class="fixed inset-0 z-40 bg-black/50" />
+      <DialogOverlay class="studio-overlay fixed inset-0 z-40 bg-black/65 backdrop-blur-xs" />
       <DialogContent
-        class="border-line-2 bg-base-1 fixed top-[15vh] left-1/2 z-50 flex max-h-[60vh] w-[min(38rem,90vw)] -translate-x-1/2 flex-col overflow-hidden rounded-md border shadow-2xl"
+        class="border-line-2/85 bg-base-1 studio-dialog fixed top-[14vh] left-1/2 z-50 flex max-h-[62vh] w-[min(40rem,92vw)] -translate-x-1/2 flex-col overflow-hidden rounded-lg border"
         @keydown.down.prevent="move(1)"
         @keydown.up.prevent="move(-1)"
         @keydown.enter.prevent="commit()"
       >
         <DialogTitle class="sr-only">命令面板</DialogTitle>
-        <div class="border-line-1 flex h-9 shrink-0 items-center gap-2 border-b px-3">
-          <Search :size="13" class="text-fg-3 shrink-0" />
+        <div
+          class="border-line-1 bg-base-2/50 flex h-12 shrink-0 items-center gap-2.5 border-b px-4"
+        >
+          <Search :size="15" class="text-accent shrink-0" />
           <input
             v-model="query"
             autofocus
-            placeholder="搜索功能…"
-            class="text-fg-1 placeholder:text-fg-4 min-w-0 flex-1 bg-transparent text-xs outline-none"
+            placeholder="搜索页面、工作台或快捷动作…"
+            class="text-fg-1 placeholder:text-fg-4 min-w-0 flex-1 border-0 bg-transparent text-sm shadow-none outline-none focus:shadow-none"
           />
-          <span class="text-fg-4 text-2xs">↑↓ 选择 · Enter 打开 · Esc 关闭</span>
+          <span class="text-fg-4 hidden items-center gap-1.5 text-2xs sm:flex">
+            <kbd class="font-mono">↑↓</kbd> 选择 <kbd class="font-mono">Enter</kbd> 打开
+            <kbd class="font-mono">Esc</kbd>
+          </span>
         </div>
 
-        <ul class="min-h-0 flex-1 overflow-auto py-1">
+        <ul class="min-h-0 flex-1 space-y-0.5 overflow-auto p-1.5">
           <li
             v-for="(e, i) in entries"
             :key="e.key"
-            class="flex cursor-pointer items-center gap-2 px-3 py-1.5"
-            :class="i === cursor ? 'bg-base-3' : 'hover:bg-base-2'"
+            class="flex cursor-pointer items-center gap-2.5 rounded-sm border px-3 py-2 transition-colors"
+            :class="
+              i === cursor
+                ? 'border-accent/35 bg-accent/10'
+                : 'hover:bg-base-2/80 border-transparent'
+            "
             @mouseenter="cursor = i"
             @click="pick(i)"
           >
             <div class="min-w-0 flex-1">
-              <p class="text-fg-1 truncate text-xs">{{ e.title }}</p>
-              <p class="text-fg-4 truncate text-2xs">{{ e.desc }}</p>
+              <p
+                class="truncate text-xs font-medium"
+                :class="i === cursor ? 'text-accent-hi' : 'text-fg-1'"
+              >
+                {{ e.title }}
+              </p>
+              <p class="text-fg-4 mt-0.5 truncate text-2xs">{{ e.desc }}</p>
             </div>
             <AppBadge :tone="e.badge === '可用' ? 'ok' : 'neutral'">{{ e.badge }}</AppBadge>
           </li>
-          <li v-if="!entries.length" class="text-fg-4 px-3 py-3 text-xs">没有匹配的功能。</li>
+          <li v-if="!entries.length" class="text-fg-4 px-4 py-8 text-center text-xs">
+            没有匹配的功能。
+          </li>
         </ul>
       </DialogContent>
     </DialogPortal>

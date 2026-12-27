@@ -242,7 +242,7 @@ HOW_TO = [
     "音源那份图另存一份：台词标 AIVS_AUDIO_TEXT、声音描述标 AIVS_AUDIO_PROMPT"
     "（两者有其一即可）、音色参考标 AIVS_VOICE_REF、时长与种子标 AIVS_AUDIO_DURATION /"
     " AIVS_AUDIO_SEED——它不需要 AIVS_PROMPT",
-    "出参考图（角色四视图 / 地点图 / 道具图）那份 T2I 图也另存一份，并给图里**任意一个节点**"
+    "出参考图（角色四视图 / 地点图 / 道具图）那份 T2I 图也另存一份，并给图里任意一个节点"
     "加 AIVS_IMAGE 标题——标了它这份图就只出现在「出图」那一栏，不再混进 R2V / 首尾帧的候选；"
     "提示词、负向、种子、参考图槽位用的是同一批标题，画幅另有可选的 AIVS_WIDTH / AIVS_HEIGHT",
     "再用「Save (API Format)」导出，重新上传这份预设",

@@ -2,57 +2,58 @@
 
 /* ─────────────────────────────────────────────────────────────
    Design Token —— 组件库路线：reka-ui 提供行为，外观 100% 自研。
-   高信息密度专业桌面软件：三层背景 + 单一强调色 + 状态色。
+   专业影视制作深色工作台：黑曜石层级底色 + 细腻内高光与阴影 + 单一青绿强调色 + 状态色。
    参考 docs/02-功能开发文档.md §7
    ───────────────────────────────────────────────────────────── */
 @theme {
-  /* 背景三层：画布 / 面板 / 抬起 */
-  --color-base-0: #111316;
-  --color-base-1: #17191d;
-  --color-base-2: #1e2126;
-  --color-base-3: #262a31;
+  /* 背景四层：深黑曜石画布 / 工作面板 / 抬起控件 / 悬停激活态 */
+  --color-base-0: #0b0d11;
+  --color-base-1: #12151b;
+  --color-base-2: #191d26;
+  --color-base-3: #232936;
 
-  /* 边框 */
-  --color-line-1: #2a2f37;
-  --color-line-2: #363c46;
+  /* 边框：细腻柔和的层次线与交互高亮线 */
+  --color-line-1: #242a36;
+  --color-line-2: #343d4f;
 
-  /* 前景四级。后两级是全应用用得最多的两种字色（说明文字、提示、占位），以前在面板底色上
-     的对比度只有 3.9:1 与 2.3:1——十一号字配这个对比度，整页说明基本读不清。
-     现在四级在 base-1 / base-2 上都过 4.5:1（WCAG AA），层次靠字重与字号拉开，不靠看不见。 */
-  --color-fg-1: #e6e9ee;
-  --color-fg-2: #a8b0bd;
-  --color-fg-3: #949dab;
-  --color-fg-4: #808997;
+  /* 前景四级：全级在 base-1 / base-2 上均保持清晰可读（WCAG AA+） */
+  --color-fg-1: #eff2f7;
+  --color-fg-2: #b6bfce;
+  --color-fg-3: #909bad;
+  --color-fg-4: #798499;
 
-  /* 单一强调色（青绿） */
+  /* 单一强调色（影视工作台青绿） */
   --color-accent: #2dd4bf;
   --color-accent-hi: #5eead4;
-  --color-accent-dim: #134e4a;
+  --color-accent-dim: #123c3b;
 
   /* 状态色：与 Shot / Job 状态一一对应 */
-  --color-st-draft: #6f7885;
+  --color-st-draft: #707b8c;
   --color-st-queued: #60a5fa;
   --color-st-running: #fbbf24;
   --color-st-done: #34d399;
   --color-st-failed: #f87171;
   --color-st-review: #fb923c;
 
-  /* 字体：界面用系统 UI 字体，数值/时间码用等宽 */
-  --font-ui: 'Inter var', 'Segoe UI', -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
-  --font-mono: 'JetBrains Mono', 'Cascadia Code', ui-monospace, monospace;
+  /* 字体：现代 UI 字体 + 等宽时间码/路径字体 */
+  --font-ui:
+    'Inter', 'Inter var', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'HarmonyOS Sans SC',
+    'Segoe UI', 'Microsoft YaHei', sans-serif;
+  --font-mono: 'JetBrains Mono', 'Cascadia Code', ui-monospace, SFMono-Regular, monospace;
 
-  /* 密度：行高 28px 是全局基准 */
-  --spacing-row: 1.75rem; /* 28px */
-  --spacing-rail: 3rem; /* 48px Activity Bar */
-  --spacing-statusbar: 1.5rem; /* 24px */
+  /* 密度：更舒适的专业工作台比例 */
+  --spacing-row: 2rem; /* 32px 标题与标准控件基准 */
+  --spacing-rail: 3.75rem; /* 60px Activity Bar */
+  --spacing-statusbar: 1.75rem; /* 28px 底部状态条 */
 
-  --text-2xs: 0.6875rem; /* 11px 徽标 */
-  --text-xs: 0.75rem; /* 12px 次要文本 */
+  --text-2xs: 0.6875rem; /* 11px 徽标与次级元信息 */
+  --text-xs: 0.75rem; /* 12px 控件与辅助文本 */
   --text-sm: 0.8125rem; /* 13px 正文基准 */
 
-  --radius-xs: 2px;
-  --radius-sm: 3px;
-  --radius-md: 5px;
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
 }
 
 @layer base {
@@ -69,6 +70,7 @@
   }
 
   /* 下拉与可点的东西给手型；禁用的不给——「能不能点」不该只靠颜色深浅分辨 */
+  button:not(:disabled),
   select:not(:disabled),
   summary,
   label[for] {
@@ -79,10 +81,73 @@
   }
 
   body {
+    background-color: var(--color-base-0);
+    color: var(--color-fg-1);
     font-family: var(--font-ui);
     font-size: var(--text-sm);
-    line-height: 1.45;
+    line-height: 1.5;
+    letter-spacing: -0.005em;
     -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  /* 全局基础表单控件统一质感（位于 @layer base，组件内的 Tailwind 工具类可无痛覆盖） */
+  input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']):not(
+      [type='color']
+    ),
+  select,
+  textarea {
+    border-radius: var(--radius-sm);
+    transition:
+      border-color 140ms ease,
+      background-color 140ms ease,
+      box-shadow 140ms ease;
+  }
+
+  input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']):not(
+      [type='color']
+    ):hover:not(:disabled),
+  select:hover:not(:disabled),
+  textarea:hover:not(:disabled) {
+    border-color: var(--color-line-2);
+  }
+
+  input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']):not(
+      [type='color']
+    ):focus,
+  select:focus,
+  textarea:focus {
+    border-color: color-mix(in srgb, var(--color-accent) 65%, transparent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-accent) 18%, transparent);
+    outline: none;
+  }
+
+  /* 自定义下拉箭头：替换粗糙的系统默认三角 */
+  select {
+    appearance: none;
+    padding-right: 1.75rem;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23909bad' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 0.45rem center;
+    background-size: 12px 12px;
+  }
+
+  select option {
+    background-color: var(--color-base-2);
+    color: var(--color-fg-1);
+  }
+
+  /* 快捷键键帽统一样式 */
+  kbd {
+    display: inline-flex;
+    align-items: center;
+    border-radius: 4px;
+    border: 1px solid var(--color-line-2);
+    background: color-mix(in srgb, var(--color-base-3) 75%, transparent);
+    padding: 0 0.32rem;
+    font-size: 10px;
+    line-height: 1.45;
+    box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.35);
   }
 
   /* 时间码与数值等宽对齐，避免跳动 */
@@ -97,12 +162,12 @@
     scrollbar-color: var(--color-line-2) transparent;
   }
   *::-webkit-scrollbar {
-    width: 9px;
-    height: 9px;
+    width: 8px;
+    height: 8px;
   }
   *::-webkit-scrollbar-thumb {
-    background: var(--color-line-2);
-    border-radius: 9px;
+    background: color-mix(in srgb, var(--color-line-2) 85%, transparent);
+    border-radius: 999px;
     border: 2px solid transparent;
     background-clip: content-box;
   }
@@ -113,7 +178,7 @@
 
   /* 焦点可见：无障碍要求全键盘可达 */
   :focus-visible {
-    outline: 1px solid var(--color-accent);
+    outline: 1.5px solid color-mix(in srgb, var(--color-accent) 85%, transparent);
     outline-offset: 1px;
   }
 
@@ -123,5 +188,44 @@
   [contenteditable='true'],
   .selectable {
     user-select: text;
+  }
+}
+
+/* ─── 精致表面层次与微动效 ────────────────────────────────────── */
+.studio-surface {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.04),
+    0 1px 2px rgba(0, 0, 0, 0.32);
+}
+
+.studio-dialog {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 24px 64px -12px rgba(0, 0, 0, 0.78),
+    0 0 0 1px rgba(255, 255, 255, 0.04);
+  animation: aivs-pop 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.studio-overlay {
+  animation: aivs-fade 120ms ease-out;
+}
+
+@keyframes aivs-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes aivs-pop {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
   }
 }

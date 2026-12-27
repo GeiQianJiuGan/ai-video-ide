@@ -72,22 +72,26 @@ async function pick(row: PresetPurpose, event: Event): Promise<void> {
 
 <template>
   <div>
-    <p class="text-fg-3 border-line-1 border-b px-3 py-1.5 text-2xs leading-relaxed">
-      每种用途用哪一份图。<strong class="text-fg-2">只有一份图的话，只选第一行就够</strong
+    <p class="text-fg-3 border-line-1 bg-base-2/30 border-b px-4 py-2 text-2xs leading-relaxed">
+      每种用途用哪一份图。<strong class="text-fg-1 font-medium"
+        >只有一份图的话，只选第一行就够</strong
       >——衔接与转场、二次处理留空时沿用它。改完立刻生效。
     </p>
     <ul class="divide-line-1 divide-y">
-      <li v-for="row in rows" :key="row.id" class="px-3 py-1.5">
-        <div class="flex items-center gap-2">
+      <li v-for="row in rows" :key="row.id" class="px-4 py-2.5">
+        <div class="flex items-center gap-2.5">
           <StatusDot :status="dot(row)" />
-          <label :for="`preset-purpose-${row.id}`" class="text-fg-2 w-20 shrink-0 text-xs">
+          <label
+            :for="`preset-purpose-${row.id}`"
+            class="text-fg-2 w-24 shrink-0 text-xs font-medium"
+          >
             {{ row.label }}
           </label>
           <select
             :id="`preset-purpose-${row.id}`"
             :value="row.value"
             :disabled="cfg.busy"
-            class="border-line-1 bg-base-2 text-fg-1 focus:border-accent/60 h-6 min-w-0 flex-1 border px-1.5 text-2xs outline-none disabled:opacity-50"
+            class="border-line-1 bg-base-2 text-fg-1 h-row min-w-0 flex-1 rounded-sm border px-2.5 text-xs outline-none disabled:opacity-50"
             @change="pick(row, $event)"
           >
             <option value="">{{ blank(row) }}</option>
@@ -97,13 +101,13 @@ async function pick(row: PresetPurpose, event: Event): Promise<void> {
         </div>
         <p
           v-if="hint(row)"
-          class="mt-0.5 pl-24 text-2xs break-words"
+          class="mt-1 pl-28 text-2xs break-words"
           :class="row.issue ? (row.value ? 'text-st-failed' : 'text-st-review') : 'text-fg-4'"
         >
           {{ hint(row) }}
         </p>
       </li>
-      <li v-if="!rows.length" class="text-fg-4 px-3 py-2 text-2xs">
+      <li v-if="!rows.length" class="text-fg-4 px-4 py-4 text-center text-xs">
         还没读到预设目录。点右上角的「刷新」再试一次。
       </li>
     </ul>
@@ -111,14 +115,18 @@ async function pick(row: PresetPurpose, event: Event): Promise<void> {
     <p
       v-for="note in notes"
       :key="note"
-      class="text-st-review border-line-1 border-t px-3 py-1.5 text-2xs"
+      class="text-st-review border-line-1 border-t px-4 py-2 text-2xs"
     >
       {{ note }}
     </p>
-    <p class="text-fg-4 border-line-1 border-t px-3 py-1.5 text-2xs leading-relaxed">
+    <p class="text-fg-4 border-line-1 bg-base-2/30 border-t px-4 py-2 text-2xs leading-relaxed">
       某个工程想用别的图，在它的概览页「这个工程怎么出片」里单独选——那一处优先于这张表。
-      <RouterLink v-if="link" :to="{ name: 'presets' }" class="text-accent">
-        上传 / 管理预设图
+      <RouterLink
+        v-if="link"
+        :to="{ name: 'presets' }"
+        class="text-accent hover:text-accent-hi font-medium"
+      >
+        上传 / 管理预设图 →
       </RouterLink>
     </p>
   </div>

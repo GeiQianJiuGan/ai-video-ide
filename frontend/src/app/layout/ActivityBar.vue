@@ -169,7 +169,7 @@ function leaveProject(): void {
 <template>
   <nav
     data-tour="nav"
-    class="bg-base-1 border-line-1 flex w-rail shrink-0 flex-col items-center gap-0.5 overflow-y-auto border-r py-1.5"
+    class="bg-base-1 border-line-1 flex w-rail shrink-0 flex-col items-center gap-1 overflow-y-auto border-r py-2"
   >
     <!-- 这一栏里的 `data-tour` 是新手引导圈按钮用的锚点（`features/tour/chapters.ts`），不参与样式与行为 -->
     <!-- 打开工程后：唯一的出口。它替掉了原来那两个应用级菜单 -->
@@ -177,12 +177,12 @@ function leaveProject(): void {
       v-if="openPid"
       type="button"
       data-tour="nav-exit"
-      class="text-fg-3 hover:text-fg-1 hover:bg-base-2 flex w-10 shrink-0 flex-col items-center gap-0.5 rounded-sm py-1 transition-colors"
+      class="text-fg-3 hover:text-fg-1 hover:bg-base-2 flex w-12 shrink-0 flex-col items-center gap-1 rounded-md py-1.5 transition-colors"
       :title="`返回项目列表 · 离开这个工程的工作区（已入队的生成任务继续在后台跑，回来时接着看）${proj.current ? ` · 当前：${proj.current.name}` : ''}`"
       @click="leaveProject()"
     >
-      <ArrowLeft :size="16" :stroke-width="1.6" />
-      <span class="w-full truncate text-center text-[9px] leading-none">项目列表</span>
+      <ArrowLeft :size="17" :stroke-width="1.65" />
+      <span class="w-full truncate text-center text-[10px] leading-none">项目列表</span>
     </button>
 
     <!-- 概览是工程入口，固定在项目列表之下、所有创作层级之上。 -->
@@ -190,12 +190,12 @@ function leaveProject(): void {
       v-if="overviewItem"
       :to="{ name: overviewItem.route, params: { pid: openPid } }"
       :data-tour="`nav-${overviewItem.id}`"
-      class="text-fg-3 hover:text-fg-1 hover:bg-base-2 relative flex w-10 shrink-0 flex-col items-center gap-0.5 rounded-sm py-1 transition-colors"
-      exact-active-class="text-accent bg-base-2"
+      class="text-fg-3 hover:text-fg-1 hover:bg-base-2 relative flex w-12 shrink-0 flex-col items-center gap-1 rounded-md py-1.5 transition-colors"
+      exact-active-class="bg-accent-dim/70 text-accent font-medium before:bg-accent before:absolute before:top-1/2 before:-left-1.5 before:h-4 before:w-0.5 before:-translate-y-1/2 before:rounded-full"
       :title="tip(overviewItem)"
     >
-      <component :is="overviewItem.icon" :size="16" :stroke-width="1.6" />
-      <span class="w-full truncate text-center text-[9px] leading-none">
+      <component :is="overviewItem.icon" :size="17" :stroke-width="1.65" />
+      <span class="w-full truncate text-center text-[10px] leading-none">
         {{ NAV_LABEL[overviewItem.id] ?? overviewItem.title }}
       </span>
     </RouterLink>
@@ -203,20 +203,20 @@ function leaveProject(): void {
     <div
       v-if="openPid"
       data-tour="nav-mode"
-      class="border-line-1 my-1 flex w-10 shrink-0 flex-col gap-0.5 rounded-sm border p-0.5"
+      class="border-line-1 bg-base-2/60 my-1 flex w-12 shrink-0 flex-col gap-0.5 rounded-md border p-0.5"
       role="group"
       aria-label="制作方式"
     >
-      <span class="text-fg-4 text-center text-[8px]">制作方式</span>
+      <span class="text-fg-4 py-0.5 text-center text-[9px] leading-none">模式</span>
       <button
         v-for="mode in PRODUCTION_MODES"
         :key="mode.id"
         type="button"
-        class="rounded-sm px-0.5 py-1 text-[10px] transition-colors"
+        class="rounded-sm px-1 py-1 text-[10px] leading-none font-medium transition-colors"
         :class="
           productionMode === mode.id
-            ? 'bg-accent-dim text-accent'
-            : 'text-fg-3 hover:bg-base-2 hover:text-fg-1'
+            ? 'bg-accent-dim text-accent shadow-xs'
+            : 'text-fg-3 hover:bg-base-3/60 hover:text-fg-1'
         "
         :aria-label="mode.label"
         :aria-pressed="productionMode === mode.id"
@@ -241,21 +241,23 @@ function leaveProject(): void {
       :key="f.id"
       :to="{ name: f.route }"
       :data-tour="`nav-${f.id}`"
-      class="text-fg-3 hover:text-fg-1 hover:bg-base-2 relative flex w-10 flex-col items-center gap-0.5 rounded-sm py-1 transition-colors"
-      active-class="text-accent bg-base-2"
+      class="text-fg-3 hover:text-fg-1 hover:bg-base-2 relative flex w-12 shrink-0 flex-col items-center gap-1 rounded-md py-1.5 transition-colors"
+      active-class="bg-accent-dim/70 text-accent font-medium before:bg-accent before:absolute before:top-1/2 before:-left-1.5 before:h-4 before:w-0.5 before:-translate-y-1/2 before:rounded-full"
       :title="tip(f)"
     >
-      <component :is="f.icon" :size="16" :stroke-width="1.6" />
-      <span class="w-full truncate text-center text-[9px] leading-none">
+      <component :is="f.icon" :size="17" :stroke-width="1.65" />
+      <span class="w-full truncate text-center text-[10px] leading-none">
         {{ NAV_LABEL[f.id] ?? f.title }}
       </span>
-      <Lock v-if="!f.ready" :size="8" class="text-fg-4 absolute top-0.5 right-1" />
+      <Lock v-if="!f.ready" :size="9" class="text-fg-4 absolute top-1 right-1" />
     </RouterLink>
 
     <template v-for="group in grouped" :key="group.title">
-      <div class="mt-1.5 flex w-full flex-col items-center">
-        <span class="text-fg-4 text-[8px] leading-none tracking-wider">{{ group.title }}</span>
-        <div class="bg-line-1 mt-1 h-px w-6" />
+      <div class="mt-2 mb-0.5 flex w-full flex-col items-center">
+        <span class="text-fg-4 text-[9px] leading-none font-medium tracking-wider">
+          {{ group.title }}
+        </span>
+        <div class="bg-line-1 mt-1.5 h-px w-7" />
       </div>
 
       <RouterLink
@@ -263,12 +265,12 @@ function leaveProject(): void {
         :key="f.id"
         :to="{ name: f.route, params: { pid: openPid } }"
         :data-tour="`nav-${f.id}`"
-        class="text-fg-3 hover:text-fg-1 hover:bg-base-2 relative flex w-10 flex-col items-center gap-0.5 rounded-sm py-1 transition-colors"
-        exact-active-class="text-accent bg-base-2"
+        class="text-fg-3 hover:text-fg-1 hover:bg-base-2 relative flex w-12 shrink-0 flex-col items-center gap-1 rounded-md py-1.5 transition-colors"
+        exact-active-class="bg-accent-dim/70 text-accent font-medium before:bg-accent before:absolute before:top-1/2 before:-left-1.5 before:h-4 before:w-0.5 before:-translate-y-1/2 before:rounded-full"
         :title="tip(f)"
       >
-        <component :is="f.icon" :size="16" :stroke-width="1.6" />
-        <span class="w-full truncate text-center text-[9px] leading-none">
+        <component :is="f.icon" :size="17" :stroke-width="1.65" />
+        <span class="w-full truncate text-center text-[10px] leading-none">
           {{
             f.id === 'storyboard'
               ? productionMode === 'frames'
@@ -277,7 +279,7 @@ function leaveProject(): void {
               : (NAV_LABEL[f.id] ?? f.title)
           }}
         </span>
-        <Lock v-if="!f.ready" :size="8" class="text-fg-4 absolute top-0.5 right-1" />
+        <Lock v-if="!f.ready" :size="9" class="text-fg-4 absolute top-1 right-1" />
       </RouterLink>
     </template>
 
@@ -286,12 +288,12 @@ function leaveProject(): void {
       v-if="session.can.settings"
       to="/settings"
       data-tour="nav-settings"
-      class="text-fg-3 hover:text-fg-1 hover:bg-base-2 mt-auto flex w-10 shrink-0 flex-col items-center gap-0.5 rounded-sm py-1"
-      active-class="text-accent bg-base-2"
+      class="text-fg-3 hover:text-fg-1 hover:bg-base-2 relative mt-auto flex w-12 shrink-0 flex-col items-center gap-1 rounded-md py-1.5 transition-colors"
+      active-class="bg-accent-dim/70 text-accent font-medium before:bg-accent before:absolute before:top-1/2 before:-left-1.5 before:h-4 before:w-0.5 before:-translate-y-1/2 before:rounded-full"
       title="设置 · 应用级配置、外部依赖状态与实时事件（不会退出当前工程）"
     >
-      <Settings :size="16" :stroke-width="1.6" />
-      <span class="text-[9px] leading-none">设置</span>
+      <Settings :size="17" :stroke-width="1.65" />
+      <span class="text-[10px] leading-none">设置</span>
     </RouterLink>
   </nav>
 </template>

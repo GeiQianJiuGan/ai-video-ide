@@ -37,42 +37,48 @@ const askOnly = computed(() => Boolean(confirmFlagOf(props.error)))
  * 类名写成完整字面量：Tailwind 是扫源码生成的，`text-${x}` 那种拼法生成不出来。
  */
 const box = computed(() =>
-  askOnly.value ? 'border-st-review/40 bg-st-review/5' : 'border-st-failed/40 bg-st-failed/5',
+  askOnly.value
+    ? 'border-st-review/35 border-l-st-review bg-st-review/8'
+    : 'border-st-failed/35 border-l-st-failed bg-st-failed/8',
 )
 const ink = computed(() => (askOnly.value ? 'text-st-review' : 'text-st-failed'))
 </script>
 
 <template>
-  <div v-if="error" class="border px-2 py-1.5 text-2xs" :class="box">
-    <div class="flex items-start gap-1.5">
-      <AlertTriangle :size="12" class="mt-px shrink-0" :class="ink" />
+  <div v-if="error" class="rounded-md border border-l-2 px-3.5 py-2.5 text-xs" :class="box">
+    <div class="flex items-start gap-2.5">
+      <AlertTriangle :size="14" class="mt-0.5 shrink-0" :class="ink" />
       <div class="min-w-0 flex-1">
-        <p :class="ink">{{ error.title }}</p>
-        <p class="text-fg-2 mt-0.5 break-words">{{ error.detail }}</p>
-        <ul v-if="error.suggestions.length" class="text-fg-3 mt-0.5 space-y-px">
+        <p class="font-semibold" :class="ink">{{ error.title }}</p>
+        <p class="text-fg-2 mt-1 leading-relaxed break-words">{{ error.detail }}</p>
+        <ul v-if="error.suggestions.length" class="text-fg-3 mt-1.5 space-y-0.5 text-2xs">
           <li v-for="s in error.suggestions" :key="s">· {{ s }}</li>
         </ul>
-        <div class="mt-1 flex items-center gap-1.5">
-          <span class="text-fg-4 font-mono">{{ error.code }}</span>
-          <span v-if="askOnly" :class="ink">需要确认</span>
+        <div class="mt-2 flex flex-wrap items-center gap-2">
+          <span
+            class="border-line-1 bg-base-2/80 text-fg-4 rounded-xs border px-1.5 py-0.5 font-mono text-2xs"
+          >
+            {{ error.code }}
+          </span>
+          <span v-if="askOnly" class="text-2xs font-medium" :class="ink">需要确认</span>
           <AppButton
             v-if="notOpen"
             size="sm"
             variant="primary"
             @click="router.push({ name: 'projects' })"
           >
-            <FolderOpen :size="10" />回起始页重开
+            <FolderOpen :size="12" />回起始页重开
           </AppButton>
           <slot name="actions" />
         </div>
       </div>
       <button
         v-if="dismissible"
-        class="text-fg-4 hover:text-fg-1 shrink-0"
+        class="text-fg-4 hover:bg-base-3 hover:text-fg-1 flex size-6 shrink-0 items-center justify-center rounded-sm transition-colors"
         title="关闭"
         @click="emit('dismiss')"
       >
-        <X :size="12" />
+        <X :size="13" />
       </button>
     </div>
   </div>

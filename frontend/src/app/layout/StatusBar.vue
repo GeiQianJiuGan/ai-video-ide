@@ -73,17 +73,19 @@ const DEP_LABEL: Record<string, string> = {
 <template>
   <footer
     data-tour="status-bar"
-    class="bg-base-1 border-line-1 text-fg-3 flex h-statusbar shrink-0 items-center gap-3 border-t px-2 text-2xs"
+    class="bg-base-1 border-line-1 text-fg-3 flex h-statusbar shrink-0 items-center gap-2 border-t px-3 text-2xs"
   >
-    <span class="flex items-center gap-1.5">
+    <span
+      class="bg-base-2/80 border-line-1/70 flex items-center gap-1.5 rounded-full border px-2 py-0.5"
+    >
       <span class="size-1.5 rounded-full" :class="sys.health ? 'bg-st-done' : 'bg-st-failed'" />
-      {{ backendLabel }}
+      <span class="text-fg-2">{{ backendLabel }}</span>
     </span>
 
     <span
       v-for="dep in sys.deps"
       :key="dep.name"
-      class="flex items-center gap-1.5"
+      class="bg-base-2/60 border-line-1/60 flex items-center gap-1.5 rounded-full border px-2 py-0.5"
       :title="dep.detail + (dep.hint ? ` — ${dep.hint}` : '')"
     >
       <span class="size-1.5 rounded-full" :class="depColor(dep.ok)" />
@@ -94,7 +96,7 @@ const DEP_LABEL: Record<string, string> = {
     <button
       v-if="proj.migration"
       type="button"
-      class="text-st-running hover:text-fg-1 flex items-center gap-1"
+      class="bg-st-running/12 text-st-running hover:bg-st-running/20 flex items-center gap-1 rounded-full px-2 py-0.5 transition-colors"
       title="点击关闭这条提示"
       @click="proj.dismissMigration()"
     >
@@ -102,10 +104,10 @@ const DEP_LABEL: Record<string, string> = {
       {{ proj.migration.to }}
     </button>
 
-    <span class="ml-auto flex items-center gap-1.5" :title="wsLabel">
+    <span class="ml-auto flex items-center gap-1.5 rounded-full px-2 py-0.5" :title="wsLabel">
       <span
         class="size-1.5 rounded-full"
-        :class="sys.connState === 'open' ? 'bg-st-done' : 'bg-st-running'"
+        :class="sys.connState === 'open' ? 'bg-st-done' : 'bg-st-running animate-pulse'"
       />
       {{ wsLabel }}
     </span>
@@ -114,18 +116,18 @@ const DEP_LABEL: Record<string, string> = {
     <button
       type="button"
       data-tour="status-tasks"
-      class="hover:text-fg-1 flex items-center gap-1"
+      class="hover:bg-base-2 hover:text-fg-1 flex items-center gap-1 rounded-xs px-2 py-0.5 transition-colors"
       :class="taskColor"
       :title="`生成任务：${taskLabel}。点击开合底部控制台的任务框（Ctrl + \`）`"
       @click="panel.openWith('jobs')"
     >
-      <ListVideo :size="11" />
+      <ListVideo :size="12" />
       <span class="tnum">任务 {{ taskLabel }}</span>
     </button>
 
     <button
       type="button"
-      class="tnum hover:text-fg-1"
+      class="tnum hover:bg-base-2 hover:text-fg-1 rounded-xs px-2 py-0.5 transition-colors"
       title="点击开合底部控制台的日志框（最近 200 条事件；事件可丢失，只当线索看）"
       @click="panel.openWith('logs')"
     >

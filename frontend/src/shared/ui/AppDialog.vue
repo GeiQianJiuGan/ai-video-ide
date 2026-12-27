@@ -38,35 +38,42 @@ withDefaults(
 const emit = defineEmits<{ 'update:open': [boolean] }>()
 
 const WIDTH = {
-  sm: 'w-[min(26rem,92vw)]',
-  md: 'w-[min(34rem,92vw)]',
-  lg: 'w-[min(46rem,92vw)]',
+  sm: 'w-[min(27rem,92vw)]',
+  md: 'w-[min(35rem,92vw)]',
+  lg: 'w-[min(48rem,92vw)]',
 } as const
 </script>
 
 <template>
   <DialogRoot :open="open" @update:open="emit('update:open', $event)">
     <DialogPortal>
-      <DialogOverlay class="fixed inset-0 z-40 bg-black/50" />
+      <DialogOverlay class="studio-overlay fixed inset-0 z-40 bg-black/65 backdrop-blur-xs" />
       <DialogContent
-        class="border-line-2 bg-base-1 fixed top-[10vh] left-1/2 z-50 flex max-h-[80vh] -translate-x-1/2 flex-col overflow-hidden rounded-md border shadow-2xl"
+        class="border-line-2/80 bg-base-1 studio-dialog fixed top-[9vh] left-1/2 z-50 flex max-h-[82vh] -translate-x-1/2 flex-col overflow-hidden rounded-lg border"
         :class="WIDTH[size]"
         v-bind="subtitle ? {} : { 'aria-describedby': undefined }"
       >
         <DialogTitle
-          class="border-line-1 text-fg-1 flex h-9 shrink-0 items-center gap-2 border-b px-3 text-xs"
+          class="border-line-1 bg-base-2/60 text-fg-1 flex min-h-11 shrink-0 items-center gap-2 border-b px-4 py-2 text-sm font-semibold"
         >
           <slot name="icon" />
-          {{ title }}
+          <span class="shrink-0">{{ title }}</span>
           <!-- 副标题当无障碍描述用：reka-ui 会把 aria-describedby 指到它；没有副标题时
                上面把这个属性去掉，否则它指向一个不存在的节点（控制台会警告）。 -->
-          <DialogDescription v-if="subtitle" as="span" class="text-fg-4 min-w-0 truncate text-2xs">
+          <DialogDescription
+            v-if="subtitle"
+            as="span"
+            class="text-fg-4 min-w-0 truncate text-xs font-normal"
+          >
             {{ subtitle }}
           </DialogDescription>
           <span class="ml-auto flex items-center gap-1.5">
             <slot name="title-actions" />
-            <DialogClose class="text-fg-4 hover:text-fg-1" title="关闭">
-              <X :size="12" />
+            <DialogClose
+              class="text-fg-4 hover:bg-base-3 hover:text-fg-1 flex size-6 items-center justify-center rounded-sm transition-colors"
+              title="关闭"
+            >
+              <X :size="14" />
             </DialogClose>
           </span>
         </DialogTitle>
@@ -77,7 +84,7 @@ const WIDTH = {
 
         <div
           v-if="$slots.footer"
-          class="border-line-1 flex shrink-0 items-center gap-1.5 border-t p-2"
+          class="border-line-1 bg-base-2/45 flex shrink-0 items-center gap-2 border-t px-4 py-2.5"
         >
           <slot name="footer" />
         </div>
