@@ -69,7 +69,7 @@ async function save(): Promise<void> {
 <template>
   <div class="min-h-0 flex-1 overflow-auto">
     <FeatureHeader />
-    <div class="mx-auto max-w-4xl space-y-2 p-2">
+    <div class="mx-auto max-w-4xl space-y-3.5 p-4 md:p-5">
       <ErrorPanel v-if="cfg.lastError" :error="cfg.lastError" @dismiss="cfg.clearError()" />
 
       <AppPanel title="默认预设">
@@ -79,10 +79,10 @@ async function save(): Promise<void> {
       <AppPanel title="预设图库">
         <template #actions>
           <AppButton size="sm" variant="ghost" :disabled="cfg.busy" @click="cfg.loadPresets()">
-            <RefreshCw :size="10" />刷新
+            <RefreshCw :size="12" />刷新
           </AppButton>
           <AppButton size="sm" variant="primary" :disabled="cfg.busy" @click="fileInput?.click()">
-            <Upload :size="10" />上传 API json
+            <Upload :size="12" />上传 API json
           </AppButton>
           <input
             ref="fileInput"
@@ -95,21 +95,29 @@ async function save(): Promise<void> {
 
         <!-- 「怎么把图改成本工具认的样子」由后端给（`presets.HOW_TO`）。默认折起来：
              第一次用才需要读，之后每次打开都顶着七八行说明只是噪音。 -->
-        <details v-if="cfg.presets" class="border-line-1 border-b" :open="!rows.length">
-          <summary class="text-fg-3 hover:text-fg-1 cursor-pointer px-3 py-1.5 text-2xs">
+        <details
+          v-if="cfg.presets"
+          class="border-line-1 bg-base-2/30 border-b"
+          :open="!rows.length"
+        >
+          <summary class="text-fg-3 hover:text-fg-1 cursor-pointer px-4 py-2 text-xs font-medium">
             怎么把 ComfyUI 里的图改成这里认的样子
           </summary>
-          <ul class="text-fg-4 space-y-0.5 px-3 pb-2 text-2xs leading-relaxed">
+          <ul class="text-fg-4 space-y-1 px-4 pb-3 text-2xs leading-relaxed">
             <li v-for="line in cfg.presets.how_to" :key="line">· {{ line }}</li>
             <li class="font-mono">预设目录：{{ cfg.presets.dir }}</li>
           </ul>
         </details>
 
         <ul class="divide-line-1 divide-y">
-          <li v-for="row in rows" :key="row.name" class="px-3 py-2">
-            <div class="flex flex-wrap items-center gap-1.5">
+          <li
+            v-for="row in rows"
+            :key="row.name"
+            class="hover:bg-base-2/35 px-4 py-3 transition-colors"
+          >
+            <div class="flex flex-wrap items-center gap-2">
               <StatusDot :status="row.ready ? 'completed' : 'failed'" />
-              <span class="text-fg-1 text-xs">{{ row.name }}</span>
+              <span class="text-fg-1 text-xs font-semibold">{{ row.name }}</span>
               <!-- 这份图能干什么：后端体检出来的事实 -->
               <AppBadge v-if="row.r2v_ready" tone="ok">普通镜头</AppBadge>
               <AppBadge v-if="row.flf_ready" tone="ok">首尾帧</AppBadge>
@@ -142,38 +150,38 @@ async function save(): Promise<void> {
                 :aria-label="`删除预设 ${row.name}`"
                 @click="cfg.removePreset(row.name)"
               >
-                <Trash2 :size="10" />
+                <Trash2 :size="12" />
               </AppButton>
             </div>
             <!-- 「人物形象跑偏」的原因常常就在这一句里，文案由后端给 -->
             <p
               v-if="row.ready ? row.ref_hint : row.impact"
-              class="mt-0.5 pl-4 text-2xs break-words"
+              class="mt-1 pl-4 text-2xs leading-relaxed break-words"
               :class="row.ready && row.ref_slots ? 'text-fg-4' : 'text-st-review'"
             >
               {{ row.ready ? row.ref_hint : row.impact }}
             </p>
           </li>
-          <li v-if="!rows.length" class="text-fg-3 px-3 py-4 text-center text-xs">
+          <li v-if="!rows.length" class="text-fg-3 px-4 py-8 text-center text-xs">
             还没有预设图。从 ComfyUI 用「Save (API Format)」导出一份，点右上角「上传 API json」。
           </li>
         </ul>
 
-        <details class="border-line-1 border-t">
-          <summary class="text-fg-3 hover:text-fg-1 cursor-pointer px-3 py-1.5 text-2xs">
+        <details class="border-line-1 bg-base-2/25 border-t">
+          <summary class="text-fg-3 hover:text-fg-1 cursor-pointer px-4 py-2.5 text-xs font-medium">
             没有文件？直接粘贴 API 格式 json
           </summary>
-          <div class="space-y-1 px-3 pb-2">
+          <div class="space-y-2 px-4 pb-3.5">
             <input
               v-model="name"
               placeholder="预设名，例如 minimax-h3-fast"
-              class="border-line-1 bg-base-2 text-fg-1 placeholder:text-fg-4 focus:border-accent/60 h-6 w-full border px-1.5 text-2xs outline-none"
+              class="border-line-1 bg-base-2 text-fg-1 placeholder:text-fg-4 h-row w-full rounded-sm border px-2.5 text-xs outline-none"
             />
             <textarea
               v-model="text"
               rows="5"
               placeholder="把 ComfyUI 导出的 API 格式 json 粘在这里"
-              class="border-line-1 bg-base-2 text-fg-1 placeholder:text-fg-4 focus:border-accent/60 w-full border px-1.5 py-1 font-mono text-2xs outline-none"
+              class="border-line-1 bg-base-2 text-fg-1 placeholder:text-fg-4 w-full rounded-sm border px-2.5 py-2 font-mono text-xs outline-none"
             />
             <AppButton
               size="sm"

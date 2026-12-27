@@ -41,22 +41,39 @@ const missing = computed<Requirement[]>(() =>
 </script>
 
 <template>
-  <header v-if="feature" class="border-line-1 bg-base-1 shrink-0 border-b px-3 py-2">
-    <div class="flex items-center gap-2">
-      <component :is="feature.icon" :size="14" :stroke-width="1.6" class="text-accent" />
-      <h1 class="text-fg-1 text-sm font-medium">{{ props.title ?? feature.title }}</h1>
-      <AppBadge
-        v-for="r in missing"
-        :key="r"
-        :tone="r === 'llm' ? 'neutral' : 'warn'"
-        :title="
-          r === 'llm' ? '没配 LLM：AI 协作用不了，手动路径不受影响' : '这一项还没就绪，去设置页看看'
-        "
+  <header
+    v-if="feature"
+    class="border-line-1 bg-base-1/90 shrink-0 border-b px-4 py-3 shadow-[inset_0_-1px_0_rgba(0,0,0,0.2)]"
+  >
+    <div class="flex items-center gap-2.5">
+      <div
+        class="border-accent/25 bg-accent/10 text-accent flex size-7 shrink-0 items-center justify-center rounded-sm border"
       >
-        {{ r === 'llm' ? '未配 LLM（可选）' : `缺 ${REQUIREMENT_LABEL[r]}` }}
-      </AppBadge>
-      <div class="ml-auto flex items-center gap-1"><slot name="actions" /></div>
+        <component :is="feature.icon" :size="15" :stroke-width="1.75" />
+      </div>
+      <div class="min-w-0 flex-1">
+        <div class="flex flex-wrap items-center gap-2">
+          <h1 class="text-fg-1 text-sm font-semibold tracking-tight">
+            {{ props.title ?? feature.title }}
+          </h1>
+          <AppBadge
+            v-for="r in missing"
+            :key="r"
+            :tone="r === 'llm' ? 'neutral' : 'warn'"
+            :title="
+              r === 'llm'
+                ? '没配 LLM：AI 协作用不了，手动路径不受影响'
+                : '这一项还没就绪，去设置页看看'
+            "
+          >
+            {{ r === 'llm' ? '未配 LLM（可选）' : `缺 ${REQUIREMENT_LABEL[r]}` }}
+          </AppBadge>
+        </div>
+        <p class="text-fg-3 mt-0.5 text-xs leading-relaxed">
+          {{ props.purpose ?? feature.purpose }}
+        </p>
+      </div>
+      <div class="ml-auto flex shrink-0 items-center gap-1.5"><slot name="actions" /></div>
     </div>
-    <p class="text-fg-3 mt-1 text-xs">{{ props.purpose ?? feature.purpose }}</p>
   </header>
 </template>

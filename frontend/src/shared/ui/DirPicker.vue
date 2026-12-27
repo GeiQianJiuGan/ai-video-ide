@@ -107,15 +107,15 @@ watch(
 <template>
   <DialogRoot :open="open" @update:open="emit('update:open', $event)">
     <DialogPortal>
-      <DialogOverlay class="fixed inset-0 z-40 bg-black/50" />
+      <DialogOverlay class="studio-overlay fixed inset-0 z-40 bg-black/65 backdrop-blur-xs" />
       <DialogContent
-        class="border-line-2 bg-base-1 fixed top-[8vh] left-1/2 z-50 flex max-h-[80vh] w-[min(46rem,92vw)] -translate-x-1/2 flex-col overflow-hidden rounded-md border shadow-2xl"
+        class="border-line-2/80 bg-base-1 studio-dialog fixed top-[8vh] left-1/2 z-50 flex max-h-[82vh] w-[min(48rem,92vw)] -translate-x-1/2 flex-col overflow-hidden rounded-lg border"
       >
         <DialogTitle
-          class="border-line-1 text-fg-1 flex h-9 shrink-0 items-center gap-2 border-b px-3 text-xs"
+          class="border-line-1 bg-base-2/60 text-fg-1 flex h-11 shrink-0 items-center gap-2 border-b px-4 text-sm font-semibold"
         >
           {{ title }}
-          <span class="text-fg-4 text-2xs">只列文件夹，不读取任何文件内容</span>
+          <span class="text-fg-4 text-xs font-normal">只列文件夹，不读取任何文件内容</span>
         </DialogTitle>
 
         <!-- 面包屑：每一级都能点回去 -->

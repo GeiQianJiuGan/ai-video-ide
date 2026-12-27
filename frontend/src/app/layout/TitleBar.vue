@@ -12,7 +12,7 @@
  */
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
-import { Bot, ChevronRight, Command, Film, GraduationCap, PackagePlus } from '@lucide/vue'
+import { Bot, ChevronRight, Command, Film, GraduationCap, LogOut, PackagePlus } from '@lucide/vue'
 import { featureByRoute } from '@/app/features'
 import { useDirectorStore } from '@/stores/director'
 import { useProjectStore } from '@/stores/project'
@@ -39,6 +39,11 @@ function toggleTour(): void {
   else if (tour.paused) tour.resume()
   else tour.pause()
 }
+
+function requestLogout(): void {
+  window.dispatchEvent(new CustomEvent('aivs:logout'))
+}
+
 /**
  * AI 导演那颗按钮的 tooltip。有一轮在后台跑时改口：停靠栏收起来之后，这颗按钮是唯一
  * 还看得出「它在干活」的地方——长任务一跑几十分钟，不该要求那一栏一直开着。
@@ -80,22 +85,35 @@ const projectTitle = computed(() =>
 
 <template>
   <header
-    class="bg-base-2 border-line-1 flex h-row shrink-0 items-center gap-2 border-b px-2 text-xs"
+    class="bg-base-1/95 border-line-1 flex h-10 shrink-0 items-center gap-2.5 border-b px-3 text-xs shadow-[inset_0_-1px_0_rgba(0,0,0,0.25)]"
   >
-    <span class="text-accent flex shrink-0 items-center gap-1.5 font-medium">
-      <Film :size="13" :stroke-width="1.8" />AI Video Studio
+    <span class="flex shrink-0 items-center gap-2 font-semibold tracking-tight">
+      <span
+        class="border-accent/35 bg-accent/14 text-accent flex size-6 items-center justify-center rounded-sm border"
+      >
+        <Film :size="13" :stroke-width="1.9" />
+      </span>
+      <span class="text-fg-1">AI Video Studio</span>
     </span>
 
-    <span class="text-fg-4">|</span>
+    <span class="bg-line-1 h-4 w-px shrink-0" />
 
-    <nav class="flex min-w-0 items-center gap-1" data-tour="title-place">
+    <nav class="flex min-w-0 items-center gap-1.5" data-tour="title-place">
       <template v-if="showProject">
-        <span class="text-fg-3 truncate" :class="!projectId && 'text-fg-4'" :title="projectTitle">
+        <span
+          class="text-fg-3 truncate rounded-xs px-1.5 py-0.5 text-xs"
+          :class="!projectId && 'text-fg-4'"
+          :title="projectTitle"
+        >
           {{ projectLabel }}
         </span>
-        <ChevronRight :size="12" class="text-fg-4 shrink-0" />
+        <ChevronRight :size="13" class="text-fg-4 shrink-0" />
       </template>
-      <span class="text-fg-1 truncate">{{ place }}</span>
+      <span
+        class="border-line-1/80 bg-base-2/80 text-fg-1 truncate rounded-xs border px-2 py-0.5 text-xs font-medium"
+      >
+        {{ place }}
+      </span>
     </nav>
 
     <div class="ml-auto flex shrink-0 items-center gap-1.5">
@@ -104,30 +122,34 @@ const projectTitle = computed(() =>
         <button
           type="button"
           data-tour="title-director"
-          class="border-line-1 hover:border-line-2 flex h-5 items-center gap-1.5 rounded-sm border px-2 text-2xs"
-          :class="shell.directorOpen ? 'text-accent border-accent/50' : 'text-fg-3 hover:text-fg-1'"
+          class="flex h-7 items-center gap-1.5 rounded-sm border px-2.5 text-xs font-medium transition-all duration-150"
+          :class="
+            shell.directorOpen
+              ? 'border-accent/45 bg-accent/14 text-accent-hi'
+              : 'border-line-1 bg-base-2/70 text-fg-2 hover:border-line-2 hover:bg-base-3 hover:text-fg-1'
+          "
           :title="directorTitle"
           @click="shell.toggleDirector()"
         >
-          <Bot :size="10" />AI 导演
+          <Bot :size="13" />AI 导演
           <!-- 有一轮在后台跑：停靠栏收着也看得出它在干活 -->
           <span
             v-if="director.streaming"
-            class="bg-accent inline-block h-1.5 w-1.5 animate-pulse rounded-full"
+            class="bg-accent inline-block size-1.5 animate-pulse rounded-full"
             role="status"
             aria-label="AI 导演正在后台运行"
           />
-          <kbd class="text-fg-4 font-mono">Ctrl I</kbd>
+          <kbd class="text-fg-4 hidden font-mono sm:inline-flex">Ctrl I</kbd>
         </button>
         <!-- 导出工程包在权限表里是管理员的事（它能把整个工程带走）：没这个权限就不摆 -->
         <button
           v-if="session.can.host_paths"
           type="button"
-          class="text-fg-3 hover:text-fg-1 border-line-1 hover:border-line-2 flex h-5 items-center gap-1.5 rounded-sm border px-2 text-2xs"
+          class="border-line-1 bg-base-2/70 text-fg-2 hover:border-line-2 hover:bg-base-3 hover:text-fg-1 flex h-7 items-center gap-1.5 rounded-sm border px-2.5 text-xs transition-all duration-150"
           title="把当前工程导出成一个 .aivspkg 包（先出账单再动手）。密钥与服务地址一律不进包"
           @click="shell.openExport()"
         >
-          <PackagePlus :size="10" />导出工程
+          <PackagePlus :size="13" />导出工程
         </button>
       </template>
       <!--
@@ -137,8 +159,12 @@ const projectTitle = computed(() =>
       <button
         type="button"
         data-tour="title-tour"
-        class="border-line-1 hover:border-line-2 flex h-5 items-center gap-1.5 rounded-sm border px-2 text-2xs"
-        :class="tour.active ? 'text-accent border-accent/50' : 'text-fg-3 hover:text-fg-1'"
+        class="flex h-7 items-center gap-1.5 rounded-sm border px-2.5 text-xs transition-all duration-150"
+        :class="
+          tour.active
+            ? 'border-accent/45 bg-accent/14 text-accent-hi'
+            : 'border-line-1 bg-base-2/70 text-fg-2 hover:border-line-2 hover:bg-base-3 hover:text-fg-1'
+        "
         :title="
           tour.active
             ? tour.paused
@@ -148,17 +174,26 @@ const projectTitle = computed(() =>
         "
         @click="toggleTour()"
       >
-        <GraduationCap :size="10" />引导
+        <GraduationCap :size="13" />引导
       </button>
       <button
         type="button"
         data-tour="title-palette"
-        class="text-fg-3 hover:text-fg-1 border-line-1 hover:border-line-2 flex h-5 items-center gap-1.5 rounded-sm border px-2 text-2xs"
+        class="border-line-1 bg-base-2/70 text-fg-2 hover:border-line-2 hover:bg-base-3 hover:text-fg-1 flex h-7 items-center gap-1.5 rounded-sm border px-2.5 text-xs transition-all duration-150"
         title="打开命令面板，搜索并跳转到任意功能"
         @click="emit('openPalette')"
       >
-        <Command :size="10" />搜索功能
-        <kbd class="text-fg-4 font-mono">Ctrl K</kbd>
+        <Command :size="12" />搜索功能
+        <kbd class="text-fg-4 hidden font-mono sm:inline-flex">Ctrl K</kbd>
+      </button>
+      <button
+        v-if="session.online"
+        type="button"
+        class="border-line-1 bg-base-2/50 text-fg-3 hover:border-st-failed/35 hover:bg-st-failed/10 hover:text-st-failed flex h-7 items-center gap-1 rounded-sm border px-2 text-2xs transition-all duration-150"
+        title="结束当前访问会话"
+        @click="requestLogout()"
+      >
+        <LogOut :size="12" />退出
       </button>
     </div>
   </header>

@@ -8,17 +8,17 @@ withDefaults(
 )
 
 const TONE = {
-  neutral: 'border-line-2 text-fg-3 bg-base-2',
-  accent: 'border-accent/40 text-accent bg-accent-dim/40',
-  ok: 'border-st-done/40 text-st-done bg-st-done/10',
-  warn: 'border-st-review/40 text-st-review bg-st-review/10',
-  fail: 'border-st-failed/40 text-st-failed bg-st-failed/10',
+  neutral: 'border-line-2/80 text-fg-2 bg-base-2/90',
+  accent: 'border-accent/35 text-accent-hi bg-accent/12',
+  ok: 'border-st-done/35 text-st-done bg-st-done/12',
+  warn: 'border-st-review/35 text-st-review bg-st-review/12',
+  fail: 'border-st-failed/35 text-st-failed bg-st-failed/12',
 } as const
 </script>
 
 <template>
   <span
-    class="inline-flex shrink-0 items-center gap-1 rounded-xs border px-1.5 py-px text-2xs leading-tight whitespace-nowrap"
+    class="inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-2xs leading-tight font-medium whitespace-nowrap"
     :class="TONE[tone]"
   >
     <slot />

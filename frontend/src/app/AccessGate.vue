@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { AlertCircle, ArrowRight, Film, KeyRound, RefreshCw, ShieldCheck } from '@lucide/vue'
 import { api, ApiError } from '@/shared/api/client'
 import { useSessionStore } from '@/stores/session'
 
@@ -43,7 +44,8 @@ async function login() {
     key.value = ''
     // 检查 Cookie 确实被浏览器保存，避免 HTTP 部署下出现登录成功却不能访问。
     const status = await api.get<{ authenticated: boolean }>('/auth/status')
-    if (!status.authenticated) throw new Error('登录会话未保存。服务部署请使用 HTTPS，或由管理员配置本地 HTTP 会话。')
+    if (!status.authenticated)
+      throw new Error('登录会话未保存。服务部署请使用 HTTPS，或由管理员配置本地 HTTP 会话。')
     await session.load()
     ready.value = true
   } catch (cause) {
@@ -69,43 +71,126 @@ async function logout() {
   error.value = ''
 }
 
-onMounted(() => { void check(); window.addEventListener('aivs:unauthorized', expired) })
-onUnmounted(() => window.removeEventListener('aivs:unauthorized', expired))
+function onLogoutEvent() {
+  if (!sessionRequired.value) return
+  void logout().catch(showError)
+}
+
+onMounted(() => {
+  void check()
+  window.addEventListener('aivs:unauthorized', expired)
+  window.addEventListener('aivs:logout', onLogoutEvent)
+})
+onUnmounted(() => {
+  window.removeEventListener('aivs:unauthorized', expired)
+  window.removeEventListener('aivs:logout', onLogoutEvent)
+})
 </script>
 
 <template>
   <template v-if="ready">
     <slot />
-    <p v-if="error" role="alert" class="access-live-error">{{ error }} {{ suggestions.join('；') }}</p>
-    <button v-if="sessionRequired" class="access-exit" title="结束当前访问会话" @click="logout().catch(showError)">退出访问</button>
+    <div
+      v-if="error"
+      role="alert"
+      class="border-st-failed/40 bg-base-1/95 text-st-failed studio-dialog fixed top-12 right-4 z-50 flex max-w-md items-start gap-2.5 rounded-md border px-3.5 py-2.5 text-xs backdrop-blur-xs"
+    >
+      <AlertCircle :size="15" class="mt-0.5 shrink-0" />
+      <div class="min-w-0 flex-1">
+        <p class="font-medium">{{ error }}</p>
+        <p v-if="suggestions.length" class="text-fg-3 mt-0.5 text-2xs">
+          {{ suggestions.join('；') }}
+        </p>
+      </div>
+    </div>
   </template>
-  <main v-else class="access-gate">
-    <form class="access-card" @submit.prevent="login">
-      <span class="access-eyebrow">AI VIDEO STUDIO</span>
-      <h1>连接你的创作工作台</h1>
-      <p>服务部署需要访问 Key。请向部署管理员获取有权访问项目的凭证。</p>
-      <label for="access-key">访问 Key</label>
-      <input id="access-key" v-model="key" type="password" autocomplete="off" placeholder="aivs_…" :disabled="loading" required />
-      <p v-if="error" class="access-error" role="alert">{{ error }}</p>
-      <ul v-if="error && suggestions.length"><li v-for="item in suggestions" :key="item">{{ item }}</li></ul>
-      <button type="submit" :disabled="loading || !key.trim()">{{ loading ? '正在连接…' : '进入工作台' }}</button>
-      <button type="button" class="access-retry" :disabled="loading" @click="check">重新检查本机连接</button>
+
+  <main
+    v-else
+    class="bg-base-0 relative flex min-h-screen items-center justify-center overflow-hidden p-6"
+  >
+    <!-- 柔和的顶部青绿氛围光晕，提升景深而非刺眼装饰 -->
+    <div
+      class="pointer-events-none absolute top-[-18%] left-1/2 h-[34rem] w-[46rem] -translate-x-1/2 rounded-full opacity-35 blur-3xl"
+      style="background: radial-gradient(circle, rgba(45, 212, 191, 0.22), transparent 70%)"
+    />
+
+    <form
+      class="border-line-2/70 bg-base-1/95 studio-surface relative w-full max-w-md rounded-lg border p-7 shadow-2xl backdrop-blur-xs"
+      @submit.prevent="login"
+    >
+      <div class="mb-6 flex items-center gap-3">
+        <div
+          class="border-accent/35 bg-accent/12 text-accent flex size-10 shrink-0 items-center justify-center rounded-md border shadow-[inset_0_1px_0_rgba(94,234,212,0.2)]"
+        >
+          <Film :size="20" :stroke-width="1.75" />
+        </div>
+        <div>
+          <p class="text-accent font-mono text-2xs font-medium tracking-[0.18em] uppercase">
+            AI Video Studio
+          </p>
+          <h1 class="text-fg-1 text-lg font-semibold tracking-tight">连接你的创作工作台</h1>
+        </div>
+      </div>
+
+      <p class="text-fg-3 mb-5 text-xs leading-relaxed">
+        当前服务已开启访问鉴权。请输入部署管理员提供的访问 Key，连接后可管理分镜、素材与时间线工程。
+      </p>
+
+      <div class="space-y-4">
+        <div>
+          <label
+            for="access-key"
+            class="text-fg-2 mb-1.5 flex items-center gap-1.5 text-xs font-medium"
+          >
+            <KeyRound :size="12" class="text-fg-4" />访问 Key
+          </label>
+          <input
+            id="access-key"
+            v-model="key"
+            type="password"
+            autocomplete="off"
+            placeholder="输入 aivs_ 开头的访问凭证"
+            :disabled="loading"
+            required
+            class="border-line-2 bg-base-0/90 text-fg-1 placeholder:text-fg-4 h-10 w-full rounded-sm border px-3 font-mono text-xs"
+          />
+        </div>
+
+        <div
+          v-if="error"
+          role="alert"
+          class="border-st-failed/35 bg-st-failed/10 rounded-sm border px-3 py-2.5 text-xs"
+        >
+          <p class="text-st-failed font-medium">{{ error }}</p>
+          <ul v-if="suggestions.length" class="text-fg-3 mt-1 space-y-0.5 text-2xs">
+            <li v-for="item in suggestions" :key="item">· {{ item }}</li>
+          </ul>
+        </div>
+
+        <button
+          type="submit"
+          :disabled="loading || !key.trim()"
+          class="border-accent/50 bg-accent/20 text-accent-hi hover:border-accent/80 hover:bg-accent/28 flex h-10 w-full items-center justify-center gap-2 rounded-sm border text-xs font-semibold shadow-[inset_0_1px_0_rgba(94,234,212,0.2)] transition-all duration-150 active:translate-y-px disabled:pointer-events-none disabled:opacity-45"
+        >
+          <span>{{ loading ? '正在连接…' : '进入工作台' }}</span>
+          <ArrowRight v-if="!loading" :size="14" />
+        </button>
+
+        <div class="border-line-1 flex items-center justify-between border-t pt-3.5">
+          <span class="text-fg-4 flex items-center gap-1.5 text-2xs">
+            <ShieldCheck :size="12" class="text-accent/70" />会话通过 HttpOnly Cookie 保护
+          </span>
+          <button
+            type="button"
+            :disabled="loading"
+            class="text-fg-3 hover:text-fg-1 inline-flex items-center gap-1 text-2xs transition-colors disabled:opacity-45"
+            @click="check"
+          >
+            <RefreshCw :size="11" :class="loading && 'animate-spin'" />重新检测连接
+          </button>
+        </div>
+      </div>
     </form>
   </main>
 </template>
-
-<style scoped>
-.access-gate { min-height: 100vh; display: grid; place-items: center; padding: 32px; background: var(--color-base-0); color: var(--color-fg-1); }
-.access-card { width: min(440px, 100%); padding: 36px; border: 1px solid var(--color-line-2); border-radius: 16px; background: var(--color-base-1); display: grid; gap: 16px; }
-.access-eyebrow { font-size: 11px; letter-spacing: .18em; color: var(--color-accent); }
-h1 { font-size: 24px; margin: 0; }
-p, li { font-size: 13px; line-height: 1.7; color: #a9b0bf; margin: 0; }
-label { font-size: 13px; }
-input { padding: 12px; border: 1px solid #454c61; border-radius: 6px; background: #11141c; color: #fff; }
-button { padding: 11px; border: 0; border-radius: 6px; background: var(--color-accent); color: var(--color-base-0); cursor: pointer; }
-button:disabled { opacity: .5; cursor: default; }
-.access-retry { background: transparent; color: #b4bce4; }
-.access-error { color: #ffb4ae; }
-.access-exit { position: fixed; bottom: 3px; right: 12px; z-index: 50; padding: 2px 7px; font-size: 10px; background: #252a38; }
-.access-live-error { position: fixed; top: 44px; right: 16px; z-index: 100; max-width: 480px; padding: 12px; background: #39272c; color: #ffb4ae; border-radius: 6px; }
-</style>

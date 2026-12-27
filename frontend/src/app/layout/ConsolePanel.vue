@@ -217,39 +217,47 @@ function startResize(e: PointerEvent): void {
   >
     <!-- 拖上边缘改高度 -->
     <div
-      class="hover:bg-accent/60 -mt-px h-px shrink-0 cursor-row-resize"
+      class="hover:bg-accent/70 -mt-px h-0.5 shrink-0 cursor-row-resize transition-colors"
       title="上下拖动改变控制台高度"
       @pointerdown.prevent="startResize"
     />
 
-    <div class="border-line-1 flex h-row shrink-0 items-center gap-1 border-b px-1.5">
+    <div class="border-line-1 bg-base-2/60 flex h-9 shrink-0 items-center gap-1.5 border-b px-3">
       <button
         type="button"
-        class="h-5 px-1.5 text-2xs"
+        class="flex h-7 items-center gap-1.5 rounded-sm px-2.5 text-xs font-medium transition-colors"
         :class="
           panel.tab === 'jobs'
-            ? 'border-accent text-fg-1 border-b'
-            : 'text-fg-3 hover:text-fg-1 border-b border-transparent'
+            ? 'bg-accent/14 text-accent-hi'
+            : 'text-fg-3 hover:bg-base-3/60 hover:text-fg-1'
         "
         @click="panel.tab = 'jobs'"
       >
         任务框
-        <span v-if="rows.length + queue.breakdownTasks.length" class="tnum text-fg-4">
+        <span
+          v-if="rows.length + queue.breakdownTasks.length"
+          class="tnum bg-base-3/80 text-fg-2 rounded-full px-1.5 text-2xs"
+        >
           {{ rows.length + queue.breakdownTasks.length }}
         </span>
       </button>
       <button
         type="button"
-        class="h-5 px-1.5 text-2xs"
+        class="flex h-7 items-center gap-1.5 rounded-sm px-2.5 text-xs font-medium transition-colors"
         :class="
           panel.tab === 'logs'
-            ? 'border-accent text-fg-1 border-b'
-            : 'text-fg-3 hover:text-fg-1 border-b border-transparent'
+            ? 'bg-accent/14 text-accent-hi'
+            : 'text-fg-3 hover:bg-base-3/60 hover:text-fg-1'
         "
         @click="panel.tab = 'logs'"
       >
         日志框
-        <span v-if="sys.events.length" class="tnum text-fg-4">{{ sys.events.length }}</span>
+        <span
+          v-if="sys.events.length"
+          class="tnum bg-base-3/80 text-fg-2 rounded-full px-1.5 text-2xs"
+        >
+          {{ sys.events.length }}
+        </span>
       </button>
 
       <!-- 任务框的动作 -->
